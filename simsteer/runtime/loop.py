@@ -54,6 +54,7 @@ from simsteer.core.control import (
     ControllerConfig, LateralController, LongitudinalController, effective_anticipation,
 )
 from simsteer.core.learners.anticipation import AnticipationLearner
+from simsteer.core.learners.curvegain import CurveGainLearner
 from simsteer.core.learners.livecalib import CalStatus, CameraBlockedReason, LiveCalib
 from simsteer.core.learners.liveparams import LiveParams
 from simsteer.core.lane_change import ManualLaneChange
@@ -207,6 +208,8 @@ def run(settings: Settings, game: GameProfile | str, *,
     lat_ctrl = LateralController(ctrl_cfg, live_params)
     anticipation = AnticipationLearner(ctrl_cfg)
     last_lead_report = math.nan
+    curve_gain = CurveGainLearner(ctrl_cfg)
+    saved_curve_gain = ctrl_cfg.learned_curve_gain
     long_ctrl = LongitudinalController(ctrl_cfg)
     speed_scale = SpeedScale(game_id, ctrl_cfg)
     live_calib = LiveCalib(game=game_id, clock=clock.now)
@@ -370,6 +373,7 @@ def run(settings: Settings, game: GameProfile | str, *,
             flow.output_direction.cancel("Output stopped")
         lat_ctrl.reset()
         anticipation.reset()
+        curve_gain.reset()
         last_control_at = None
         long_ctrl.reset()
         probe.reset()
@@ -579,12 +583,21 @@ def run(settings: Settings, game: GameProfile | str, *,
                             wheel_sign=flow.steering_sign,
                             actual_yaw_rate=actual_yaw if tel.available else None)
                         require_finite("lateral", output=ai_steer)
+                        # A driver override steers the truck, not the command.
+                        ai_steering = (bool(pad and pad.engaged) and flow.ai_steering_ready
+                                       and not manual.steer_override)
+                        if curve_gain.update(
+                                dt=control_dt, decoded=decoded, speed=v_real, engaged=ai_steering,
+                                lane_change=lane_change.active or lat_ctrl.last_in_lane_change,
+                                saturated=abs(ai_steer) >= 0.85 * ctrl_cfg.steer_max) and abs(
+                                    ctrl_cfg.learned_curve_gain - saved_curve_gain) >= 0.01:
+                            saved_curve_gain = ctrl_cfg.learned_curve_gain
+                            ctrl_cfg.save(game=game_id)
+                            print(f"curve gain {saved_curve_gain:.2f}")
                         if anticipation.update(
                                 dt=control_dt, commanded_k=lat_ctrl.last_curvature,
                                 yaw_rate=actual_yaw if tel.available else None, speed=v_real,
-                                # A driver override steers the truck, not the command.
-                                engaged=(bool(pad and pad.engaged) and flow.ai_steering_ready
-                                         and not manual.steer_override),
+                                engaged=ai_steering,
                                 lane_change=lane_change.active or lat_ctrl.last_in_lane_change):
                             # Queued to the session's background writer.
                             ctrl_cfg.save(game=game_id)
@@ -1054,7 +1067,7 @@ def _build_hud_state(*, pad, view_mode, fps, v_real, v_ego, settings,
     dev_lines += [
         (f"steer cmd: {steer:+.3f} [{'MANUAL' if manual.steer_override else 'AI'}]"
          f"   target wheel: {lat_ctrl.last_target_wheel:+.4f} rad   "
-         f"auth={lat_ctrl.last_authority:.2f}"
+         f"auth={lat_ctrl.last_authority:.2f} curve={lat_ctrl.last_curve_gain:.2f}"
          f"{'  +LC' if lat_ctrl.last_in_lane_change else ''}", sc),
         (f"  axis trim={lat_ctrl.axis_trim_state:+.4f} bias={ctrl_cfg.axis_bias:+.3f}"
          f"  trim={'FROZEN[' + lat_ctrl.last_trim_frozen_reason + ']' if lat_ctrl.last_trim_frozen_reason else 'ACTIVE'}",

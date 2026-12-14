@@ -185,8 +185,10 @@ class RunDiagnostics:
         # Called before learning or a handback can reset the controller.
         self._control = {
             "raw_k": number(lateral.last_desired_k_raw),
+            "settled_k": number(getattr(lateral, "last_settled_k", lateral.last_desired_k_raw)),
             "steer_authority": number(lateral.last_authority),
             "understeer_ff": number(getattr(lateral, "last_understeer_ff", 1.0)),
+            "curve_gain": number(getattr(lateral, "last_curve_gain", 1.0)),
             "speed_scale": number(speed_scale),
             "feedforward_axis": number(lateral.last_ff),
             "trim_axis": number(lateral.axis_trim_state),

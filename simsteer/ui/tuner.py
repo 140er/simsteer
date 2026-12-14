@@ -385,6 +385,13 @@ class Tuner:
             lambda v: setattr(self.ctrl_cfg, "auto_anticipation", v),
             obj=self.ctrl_cfg,
         )
+        self._add_switch(
+            group,
+            "Learn curve gain",
+            lambda: self.ctrl_cfg.auto_curve_gain,
+            lambda v: setattr(self.ctrl_cfg, "auto_curve_gain", v),
+            obj=self.ctrl_cfg,
+        )
 
     def _build_fit(self, parent):
         group = self._make_group(parent, "Fit")
