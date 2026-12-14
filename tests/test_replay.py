@@ -200,9 +200,18 @@ def test_writer_failure_raises_instead_of_blocking(tmp_path, monkeypatch):
     assert "No space left" in outcome["meta"]["error"]
 
 
-def test_record_writes_a_replayable_clip(tmp_path, monkeypatch, fake_model, data_dir):
-    import time
+class StepClock:
+    """Advances 25 ms per reading, so a recording ends after a fixed frame count."""
 
+    def __init__(self):
+        self.t = 0.0
+
+    def now(self):
+        self.t += 0.025
+        return self.t
+
+
+def test_record_writes_a_replayable_clip(tmp_path, monkeypatch, fake_model, data_dir):
     import simsteer.games.base as games_base
     import simsteer.runtime.capture as capture
     from simsteer.runtime.replay import clip_meta
@@ -219,7 +228,6 @@ def test_record_writes_a_replayable_clip(tmp_path, monkeypatch, fake_model, data
             pass
 
         def grab(self):
-            time.sleep(0.01)
             self.i += 1
             img = np.full((1080, 1920, 3), self.i % 256, np.uint8)
             img[:, : self.i % 1920] = 255
@@ -256,11 +264,12 @@ def test_record_writes_a_replayable_clip(tmp_path, monkeypatch, fake_model, data
     monkeypatch.setattr(profile, "make_telemetry", FakeTelemetry)
     monkeypatch.setattr(games_base, "get_profile", lambda game_id: profile)
     monkeypatch.setattr(capture, "Capture", FakeCapture)
+    monkeypatch.setattr("simsteer.runtime.replay.LiveClock", StepClock)
     (data_dir / "calibration_ets2.json").write_text("{}")
 
     from simsteer.app.main import main
     out = tmp_path / "rec"
-    assert main(["--record", str(out), "--seconds", "0.5"]) == 0
+    assert main(["--record", str(out), "--seconds", "1"]) == 0
 
     meta = clip_meta(out)
     frames = sorted((out / "frames").glob("*.jpg"))
