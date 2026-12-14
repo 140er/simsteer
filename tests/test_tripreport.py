@@ -168,3 +168,17 @@ def test_cli_writes_report_and_records_history(tmp_path, capsys):
     with pytest.raises(SystemExit) as usage:
         cli.main([str(FIXTURE), "--record"])
     assert usage.value.code == 2
+
+
+def test_cli_reports_unwritable_outputs(tmp_path):
+    spec = importlib.util.spec_from_file_location("trip_report", ROOT / "tools" / "trip_report.py")
+    cli = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cli)
+    blocker = tmp_path / "file"
+    blocker.write_text("x")  # a file where a directory is needed
+    with pytest.raises(SystemExit) as out:
+        cli.main([str(FIXTURE), "-o", str(blocker / "trip.html")])
+    assert out.value.code == 2
+    with pytest.raises(SystemExit) as hist:
+        cli.main([str(FIXTURE), "--history", str(blocker / "h.json"), "--record"])
+    assert hist.value.code == 2

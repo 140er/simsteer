@@ -17,7 +17,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from simsteer.runtime.tripreport import append_history, load_history, render_html  # noqa: E402
+from simsteer.runtime.tripreport import (  # noqa: E402
+    history_entry, load_history, render_html, save_history,
+)
+from simsteer.state import atomic_save_bytes  # noqa: E402
 from simsteer.runtime.tripstats import from_jsonl  # noqa: E402
 
 
@@ -40,13 +43,11 @@ def main(argv=None):
     page = render_html(stats, earlier)
     if args.out is None:
         sys.stdout.write(page)
-    else:
-        try:
-            args.out.write_text(page, encoding="utf-8")
-        except OSError:
-            parser.exit(2, "The report could not be written.\n")
-    if args.record:
-        append_history(args.history, stats, datetime.now(timezone.utc))
+    elif not atomic_save_bytes(args.out, page.encode("utf-8")):
+        parser.exit(2, "The report could not be written.\n")
+    if args.record and not save_history(
+            args.history, earlier + [history_entry(stats, datetime.now(timezone.utc))]):
+        parser.exit(2, "The history could not be saved.\n")
     return 0
 
 
