@@ -17,7 +17,7 @@ Levels:
 Nothing flickers: every condition has separate enter and exit thresholds, a
 short debounce before it fires, and a minimum time on screen. A sound plays
 only on a rising edge, at most once per cooldown per alert, and never for an
-alert that isn't the one on top.
+alert of a lower level than the one on top.
 
 Co-driver callouts (speed limit changed, low fuel, rest stop soon, damage)
 are off unless `codriver=True`, and only fire for values that are not None.
@@ -191,6 +191,7 @@ class AlertManager:
         self._tracks = {k: _Track() for k in _ORDER}
         self._telemetry_down_since: float | None = None
         self._limit_base: float | None = None
+        self._limit_now: float | None = None
         self._last_sound_t = -1e9
         self._last_sound_level = 0
 
@@ -209,6 +210,9 @@ class AlertManager:
                            MIN_SHOW_S[level])
             if text and (rose or tr.active):
                 tr.alert = Alert(key, level, text)
+            if rose and key == "speed_limit":
+                # Announced: the new limit is the baseline for the next change.
+                self._limit_base = self._limit_now
             if rose and tr.alert is not None:
                 edges.append(tr.alert)
 
@@ -334,11 +338,8 @@ class AlertManager:
         if lim is not None and lim > 0:
             if self._limit_base is None:
                 self._limit_base = lim
+            self._limit_now = lim
             changed = abs(lim - self._limit_base) >= SPEED_LIMIT_MIN_CHANGE_MPS
             kmh = int(round(lim * 3.6 / 5.0)) * 5
             c["speed_limit"] = (Level.INFO, f"Speed limit {kmh}",
                                 changed, changed)
-            if changed and self._tracks["speed_limit"].active:
-                # The new limit is on screen; adopt it as the baseline once
-                # it has been announced so the next change fires again.
-                self._limit_base = lim
