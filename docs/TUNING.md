@@ -76,9 +76,10 @@ The lateral pipeline:
 ```
 model plan curvature k
   → desired_curvature_lag_adjusted(k, lookahead_s + anticipation)   # openpilot's pure-pursuit + rate limit
+  → steering deadband (plan jitter stops here)
   → k × steer_authority
-  → bounded tire-slip feed-forward (learned from wheel/yaw telemetry)
-  → atan(k · understeer_ff · wheelbase) = target wheel angle
+  → in bends only: × learned curve gain, × bounded tire-slip feed-forward
+  → atan(k · wheelbase) = target wheel angle
   → LiveParams.axis_for_wheel_angle()  = feed-forward axis
   → + closed-loop trim + axis_bias
   → clip to ±steer_max
@@ -87,12 +88,13 @@ model plan curvature k
 | Knob | What it does | Reach for it when… |
 |---|---|---|
 | **Steer max** | Hard cap on output axis. | The truck oversteers at full lock; lower to e.g. 0.6. |
-| **Authority** | Flat multiplier on the model's commanded curvature. openpilot has no such knob (it trusts the plan); we keep a flat one. **1.0 is the faithful value.** | The car systematically under- or over-commits everywhere. |
+| **Authority** | Flat multiplier on the model's commanded curvature. openpilot has no such knob (it trusts the plan); we keep a flat one. **1.0 is the faithful value.** It scales every correction on a straight as well, so raising it to hold bends makes the straights busy; leave that to the curve gain. | The car systematically under- or over-commits everywhere, straights included. |
+| **Learn curve gain** | On by default: while engaged in a bend, SimSteer watches where the lane centre sits. Running wide raises a learned multiplier on the curvature, cutting in lowers it (0.8 to 2.0). It applies in bends only and fades in with the plan's upcoming curvature, so straights keep gain 1. It holds through turn-in, lane changes, a saturated axis, an override and unsure lane lines, is saved per game, and does not ask for a new Check. The console prints it when it moves; the developer HUD shows `curve=`. | Turn it **off** to drive with Authority alone. |
 | **Axis bias** | Constant left/right trim added to output. | A persistent steady drift to one side. |
 | **Lookahead (s)** | Static actuator delay = openpilot's per-car `steerActuatorDelay`. The controller reads the plan this far ahead so the command lines up with the wheel by the time it lands. | — usually leave at default 0.3 (range 0.10–0.40). |
 | **Anticipation (s)** | Extra lead time on top of lookahead (openpilot uses a fixed +0.2 s). | Truck turns in **too early** → lower it (negative steers later). **Too late** → raise it. |
 | **Learn anticipation** | On by default: while engaged (not overridden), SimSteer measures the delay from commanded to driven curvature and learns an offset on top of Anticipation, so `lookahead + anticipation + offset` matches it within Anticipation's range. Your Anticipation value is never changed, and editing it still asks for a new Check; the learned offset does not. The console prints the lead when it moves. | Turn it **off** to drive with your Anticipation alone. |
-| **Wheelbase (m)** | Bicycle-model wheelbase. A constant error here just rolls into the LiveParams fit. | Rarely. |
+| **Wheelbase (m)** | Bicycle-model wheelbase. Where the game reports the real wheel angle (ETS2), an error here is not absorbed by the LiveParams fit: every bend gets that much too little or too much, and the curve gain makes up for it. | The curve gain sits far from 1 on a truck with an unusual wheelbase. |
 
 **Timing intuition**: the controller steers toward the plan's yaw at
 `lookahead + anticipation` seconds ahead. Lookahead is the physical
@@ -106,6 +108,33 @@ interpolated endpoint. `curvature_anticipation_cap_min_curvature`
 (default 0.0015 m⁻¹) restricts this to curves, preserving heading
 recovery on straight roads and heading-only plans. The jerk limiter follows the cap, so an abrupt
 plan change still unwinds at the allowed rate.
+
+### Why bends and straights need different gains
+
+A truck that runs wide in every bend is not always short of steering
+authority. The plan itself can read the bend too gentle: a model that
+sees the truck slower than telemetry does lays too little yaw into each
+second, and a camera FOV solved to make that speed agree narrows the
+model's lateral world, lane width and curvature alike. The truck then
+settles at the offset where the plan's pull back to the centre makes up
+the difference. Commanded and driven curvature agree throughout, so only
+the lane offset shows it. `python tools/curve_report.py run.jsonl`
+prints the numbers that tell these apart from a `--log-jsonl` run:
+model over telemetry speed, lane width, driven over commanded curvature
+and wheel over driven curvature, next to the per-segment offsets.
+
+The curve gain is an integral of that offset, but a multiplicative one.
+What it adds fades with the curvature it scales, so nothing has to
+unwind on the way out of a bend, and on a straight it adds nothing.
+
+The steering deadband (`steer_deadband_mps2`, default 0.03 m/s² of
+lateral acceleration, 0 to disable) keeps plan jitter out of the wheel:
+the command follows at once when the request leaves the band and
+otherwise creeps toward it, so a held request is still met in full.
+
+`python tools/lateral_bench.py --trunk origin/V0.12` compares two
+revisions on a simulated road with straights and sweeping, medium and
+tight bends (`simsteer/testing/lateral_sim.py`).
 
 ### Tire-slip feed-forward
 
@@ -123,7 +152,10 @@ to a vehicle constant file. Missing wheel/yaw telemetry, a cold rack fit,
 or a disabled estimator gives a multiplier of 1.0. A wheel synthesized
 from yaw yields a neutral gradient; it cannot identify tire slip.
 The estimator can decrease its boost wherever the speed gate is active,
-including partial-gate speeds. It never writes LiveParams a/b/c.
+including partial-gate speeds, but it only learns above 30% of the gate:
+lower down, dividing by the gate turns a small ratio error into a
+gradient that over-steers every faster bend. The boost applies in bends
+only, like the curve gain. It never writes LiveParams a/b/c.
 
 | ControllerConfig field | Default | Meaning |
 |---|---|---|
@@ -323,6 +355,7 @@ consecutive blocks.
 | Steers in too early on gentle curves | Lower **Anticipation** (toward 0 or negative). |
 | Steers in too late | Raise **Anticipation**. |
 | Persistent drift to one side | **Axis bias**, or let closed-loop trim settle. |
+| Runs wide in bends, fine on straights | Leave **Authority** at 1.0 and keep **Learn curve gain** on; it settles over the first few bends. Then read `tools/curve_report.py` on a run log. |
 | Oversteers / wobbles in lane | Lower **Steer max** or **Authority**; check LiveParams `a` isn't inflated. |
 | Truck stopped steering / wild oversteer after off-highway | Saved steering fit is unsuitable → **Recalibrate**, then repeat Steering and Check. |
 | Lane-change state ends too soon | Raise **State window** to extend steering, calibration and HUD gating. |

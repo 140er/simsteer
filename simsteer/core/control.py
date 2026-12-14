@@ -2,8 +2,10 @@
 
 LATERAL — feed-forward + slow steady-state trim:
 
-    desired_k    = desired_curvature_from_plan(v_ego, lookahead_s)
-    target_wheel = wheel_sign * atan(desired_k * wheelbase * authority * tire_ff)
+    desired_k    = deadband(desired_curvature_from_plan(v_ego, lookahead_s))
+    bend_gain    = (1 + curve_weight * (learned_curve_gain - 1))
+                   * (1 + curve_weight * (tire_ff - 1))
+    target_wheel = wheel_sign * atan(desired_k * wheelbase * authority * bend_gain)
     axis_ff      = LiveParams.axis_for_wheel_angle(target_wheel, v_ego)
     axis_trim    = leaky_integrator(LPF(target_wheel - actual_wheel))
     axis         = clip(axis_ff + axis_trim + axis_bias, ±steer_max)
@@ -13,7 +15,9 @@ controller just follows it. No explicit lane-keep — if the truck hugs
 a wall, the fix is upstream (calibration / camera mount / model input
 quality), not a band-aid in this controller. `steer_authority` is a
 flat multiplier on the commanded curvature; openpilot doesn't have
-this knob.
+this knob. Bends get their own gain, learned from the lane offset
+through them (learners/curvegain.py), because a flat one that holds a
+bend also multiplies every correction on a straight.
 
 `LiveParams` learns the inverse rack mapping `axis = a*wheel +
 b*wheel*v² + c` from telemetry (with a speed-stiffness term so the
