@@ -3,7 +3,8 @@ structures, so the C++ layout (zones, alignment, padding) is computed rather
 than copied.
 
 Each entry below is transcribed from `scs-telemetry-common.hpp`
-(scs-telemetry/inc, last upstream commit dated 2023-09-21, PLUGIN_REVID 12),
+(scs-telemetry/inc, last upstream commit dated 2023-09-21, PLUGIN_REVID 12,
+SHA-256 8e195082bde8876aa5906da8f9bea835bdd7440ee444c308887be52a0f35fbd4),
 member for member. `tests/test_scs_fields.py` checks the computed layout
 against the zone boundaries printed in that header's comments and against the
 offsets the live reader already uses, before trusting it for new fields.
