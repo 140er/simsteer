@@ -6,6 +6,7 @@ calibration engine. The road and developer column live in overlay.py.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import lru_cache, partial
@@ -85,13 +86,18 @@ def _draw_driving_style(img: np.ndarray, x: int, width: int, label: str, bars: i
         draw_text(img, label, x + 6 + 16 + 6, 12, COL_FG_LIGHT, 12, True)
 
 
-@lru_cache(maxsize=8)
 def _limit_sign_patch(limit_kmh: float | None, units: str, style: str) -> np.ndarray | None:
     """The posted-limit sign scaled to fit the bar, or None when there is nothing to show."""
+    # NaN never hits the cache, so unreadable limits are dropped before it.
+    if limit_kmh is None or not math.isfinite(limit_kmh) or limit_kmh <= 0:
+        return None
+    return _scaled_limit_sign(limit_kmh, units, style)
+
+
+@lru_cache(maxsize=8)
+def _scaled_limit_sign(limit_kmh: float, units: str, style: str) -> np.ndarray | None:
     from simsteer.ui.speedsign import SIGN_SIZE, draw_limit_sign  # speedsign imports this module
 
-    if limit_kmh is None:
-        return None
     canvas = np.empty((round(SIGN_SIZE * 1.2) + 4, SIGN_SIZE + 4, 3), np.uint8)
     canvas[:] = COL_BG_DARK
     sign_w, sign_h = draw_limit_sign(canvas, 2, 2, limit_kmh, units, style)
