@@ -22,6 +22,8 @@ import struct
 import sys
 import time
 
+from simsteer.runtime.telemetry.scs_fields import ScsFields
+
 
 SHARED_MEM_NAME = "Local\\SCSTelemetry"
 SHARED_MEM_SIZE = 32 * 1024
@@ -63,6 +65,7 @@ class ScsTelemetry:
         self._mm: mmap.mmap | None = None
         self._timestamp = None
         self._progress_at = time.monotonic()
+        self._fields: ScsFields | None = None
         if sys.platform != "win32":  # named mappings are a Windows API
             return
         try:
@@ -121,6 +124,62 @@ class ScsTelemetry:
     def user_steer(self) -> float | None:
         """Raw input steering in [-1, +1] before in-game smoothing/sensitivity."""
         return self._read_float(OFF_TRUCK_USER_STEER)
+
+    def _extra(self) -> ScsFields:
+        """The extra-field reader over the open map, made on first use.
+
+        It sees the map only while `available` holds, so the extra readers
+        share the speed and steering readers' pause, inactivity and stall
+        gating."""
+        if getattr(self, "_fields", None) is None:
+            self._fields = ScsFields(lambda: self._mm if self.available else None,
+                                     clock=lambda: time.monotonic())
+        return self._fields
+
+    def speed_limit_mps(self) -> float | None:
+        """Posted speed limit in m/s; 0.0 when none is posted."""
+        return self._extra().speed_limit_mps()
+
+    def cruise_set_mps(self) -> float | None:
+        """In-game cruise control set speed in m/s; 0.0 when it is off."""
+        return self._extra().cruise_set_mps()
+
+    def cruise_active(self) -> bool | None:
+        return self._extra().cruise_active()
+
+    def blinker_left(self) -> bool | None:
+        return self._extra().blinker_left()
+
+    def blinker_right(self) -> bool | None:
+        return self._extra().blinker_right()
+
+    def trailer_attached(self) -> bool | None:
+        return self._extra().trailer_attached()
+
+    def cargo_mass_kg(self) -> float | None:
+        """Cargo mass in kg; 0.0 without a job."""
+        return self._extra().cargo_mass_kg()
+
+    def fuel_range_m(self) -> float | None:
+        return self._extra().fuel_range_m()
+
+    def rest_stop_s(self) -> float | None:
+        """In-game seconds until the next rest stop."""
+        return self._extra().rest_stop_s()
+
+    def nav_distance_m(self) -> float | None:
+        """Route distance in metres; None while there is no active route.
+
+        The SDK reports 0 without a route. `NavManager.update_destination`
+        would store that 0 and show "dest: 0.0 km", so no route reads as
+        None, the same as an unreadable map."""
+        distance = self._extra().nav_distance_m()
+        return distance if distance else None
+
+    def nav_time_s(self) -> float | None:
+        """Route time in seconds; None while there is no active route."""
+        time_s = self._extra().nav_time_s()
+        return time_s if time_s and self.nav_distance_m() else None
 
     @property
     def vehicle_identity_supported(self) -> bool:

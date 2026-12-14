@@ -38,6 +38,23 @@ class Telemetry(Protocol):
     Readers may also expose `vehicle_id() -> str | None` for binding
     saved calibration to a vehicle. Readers without identity support omit
     the vehicle field; capable readers may return None while starting.
+
+    Optional extras. A reader may also answer any of the methods in
+    `OPTIONAL_METHODS`; none is required, so a reader without them still
+    satisfies this protocol and callers fetch them with `optional()`. Each
+    returns `None` when the value is unreadable:
+
+        speed_limit_mps()    posted limit, m/s (0.0 = none posted)
+        cruise_set_mps()     in-game cruise control set speed, m/s (0.0 = off)
+        cruise_active()      in-game cruise control engaged
+        blinker_left()       left blinker lever engaged
+        blinker_right()      right blinker lever engaged
+        trailer_attached()   a trailer is coupled
+        cargo_mass_kg()      cargo mass, kg (0.0 without a job)
+        fuel_range_m()       range on the current fuel, m
+        rest_stop_s()        in-game seconds until the next rest stop
+        nav_distance_m()     route distance, m (None without a route)
+        nav_time_s()         route time, s (None without a route)
     """
 
     @property
@@ -72,6 +89,24 @@ class Telemetry(Protocol):
     def close(self) -> None:
         """Release the underlying handle (shared memory, socket)."""
         ...
+
+
+OPTIONAL_METHODS = (
+    "speed_limit_mps", "cruise_set_mps", "cruise_active", "blinker_left",
+    "blinker_right", "trailer_attached", "cargo_mass_kg", "fuel_range_m",
+    "rest_stop_s", "nav_distance_m", "nav_time_s",
+)
+
+
+def optional(telemetry, name: str) -> Callable[[], object] | None:
+    """The reader's optional method `name`, or None if it has no such method.
+
+    Raises ValueError for a name outside `OPTIONAL_METHODS`, so a typo does
+    not read as "this reader lacks it"."""
+    if name not in OPTIONAL_METHODS:
+        raise ValueError(f"not an optional telemetry method: {name!r}")
+    method = getattr(telemetry, name, None)
+    return method if callable(method) else None
 
 
 class NoTelemetry:

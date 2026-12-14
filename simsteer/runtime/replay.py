@@ -5,7 +5,8 @@ A clip is a folder:
     clip.json         format, game, fps, frame size, frame count, model hashes
     frames/000000.jpg one JPEG per frame (or one video file, see ReplaySource)
     frames.jsonl      {"i": 0, "t": 0.0} per frame, seconds from clip start
-    telemetry.jsonl   {"t": 0.0, "speed_mps": ..., ...} per sample
+    telemetry.jsonl   {"t": 0.0, "speed_mps": ..., ...} per sample; may also
+                      hold OPTIONAL_TELEMETRY_FIELDS
     state/            optional per-game state (calibration etc.) copied at
                       record time; replay starts from it
 
@@ -19,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import queue
 import shutil
 import threading
@@ -38,6 +40,14 @@ JPEG_QUALITY = 90
 VIDEO_SUFFIXES = (".mp4", ".mkv", ".avi", ".mov")
 TELEMETRY_FIELDS = ("speed_mps", "yaw_rate_rad_s", "wheel_angle_rad",
                     "game_steer", "user_steer")
+# Keys a telemetry.jsonl sample may also carry. Optional: `ClipWriter` does not
+# write them, clips without them replay as before, and the matching
+# `ReplayTelemetry` methods answer None for a sample that lacks one.
+OPTIONAL_TELEMETRY_FIELDS = (
+    "speed_limit_mps", "cruise_set_mps", "cruise_active", "blinker_left",
+    "blinker_right", "trailer_attached", "cargo_mass_kg", "fuel_range_m",
+    "rest_stop_s", "nav_distance_m", "nav_time_s",
+)
 # Telemetry older than this at the current frame counts as lost. Live
 # telemetry arrives once per frame at 20 Hz, so this allows a few drops.
 TELEMETRY_MAX_AGE_S = 0.25
@@ -245,6 +255,53 @@ class ReplayTelemetry:
 
     def yaw_rate_rad_s(self) -> float | None:
         return self._value("yaw_rate_rad_s")
+
+    def _optional_number(self, key: str) -> float | None:
+        v = self._sample_value(key)
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            return None
+        return float(v) if math.isfinite(v) else None
+
+    def _optional_flag(self, key: str) -> bool | None:
+        v = self._sample_value(key)
+        return v if isinstance(v, bool) else None
+
+    def _sample_value(self, key: str):
+        s = self._sample()
+        return None if s is None else s.get(key)
+
+    def speed_limit_mps(self) -> float | None:
+        return self._optional_number("speed_limit_mps")
+
+    def cruise_set_mps(self) -> float | None:
+        return self._optional_number("cruise_set_mps")
+
+    def cruise_active(self) -> bool | None:
+        return self._optional_flag("cruise_active")
+
+    def blinker_left(self) -> bool | None:
+        return self._optional_flag("blinker_left")
+
+    def blinker_right(self) -> bool | None:
+        return self._optional_flag("blinker_right")
+
+    def trailer_attached(self) -> bool | None:
+        return self._optional_flag("trailer_attached")
+
+    def cargo_mass_kg(self) -> float | None:
+        return self._optional_number("cargo_mass_kg")
+
+    def fuel_range_m(self) -> float | None:
+        return self._optional_number("fuel_range_m")
+
+    def rest_stop_s(self) -> float | None:
+        return self._optional_number("rest_stop_s")
+
+    def nav_distance_m(self) -> float | None:
+        return self._optional_number("nav_distance_m")
+
+    def nav_time_s(self) -> float | None:
+        return self._optional_number("nav_time_s")
 
     def close(self) -> None:
         pass
