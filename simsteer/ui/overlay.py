@@ -13,6 +13,8 @@ calibration is what makes them correct, not the renderer.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+
 import cv2
 import numpy as np
 
@@ -49,6 +51,43 @@ DESIRE_LABELS = [
 ]
 
 WINDOW_NAME = "SimSteer overlay"
+
+# Anti-aliased edges reach at most a pixel past a shape's integer bounds.
+BLEND_PAD_PX = 2
+
+
+@contextmanager
+def blend_region(img: np.ndarray, x0: int, y0: int, x1: int, y1: int,
+                 alpha: float):
+    """Alpha-blend what the body draws inside the box (x0, y0)..(x1, y1),
+    both corners included, over what was there: `alpha` of the drawing,
+    the rest of the old pixels.
+
+    The body draws opaque, straight onto `img`, and must stay inside the
+    box. Same pixels as painting a full copy of the frame and blending
+    the two frames, but it copies and blends the box only.
+    """
+    h, w = img.shape[:2]
+    x0 = max(0, x0 - BLEND_PAD_PX)
+    y0 = max(0, y0 - BLEND_PAD_PX)
+    x1 = min(w, x1 + 1 + BLEND_PAD_PX)
+    y1 = min(h, y1 + 1 + BLEND_PAD_PX)
+    if x0 >= x1 or y0 >= y1:
+        # Wholly off-frame: whatever the body draws is clipped away.
+        yield
+        return
+    region = img[y0:y1, x0:x1]
+    before = region.copy()
+    yield
+    cv2.addWeighted(region, alpha, before, 1 - alpha, 0, dst=region)
+
+
+def blend_points(img: np.ndarray, pts: np.ndarray, alpha: float):
+    """`blend_region` over the bounding box of integer points (N, 2)."""
+    pts = pts.reshape(-1, 2)
+    x0, y0 = pts.min(axis=0)
+    x1, y1 = pts.max(axis=0)
+    return blend_region(img, int(x0), int(y0), int(x1), int(y1), alpha)
 
 
 def setup_window(initial_w: int | None = None, initial_h: int | None = None) -> None:
@@ -169,24 +208,21 @@ def _draw_path_wedge(out: np.ndarray, calib: Calibration,
 
     left = left_img[valid].astype(np.int32)
     right = right_img[valid].astype(np.int32)
-    if plan_accel is None:
-        # Legacy flat-green path — single fillPoly.
-        poly = np.vstack([left, right[::-1]])
-        overlay = out.copy()
-        cv2.fillPoly(overlay, [poly], PATH_FILL_BGR, lineType=cv2.LINE_AA)
-        cv2.addWeighted(overlay, PATH_ALPHA, out, 1.0 - PATH_ALPHA, 0, dst=out)
-        return
+    poly = np.vstack([left, right[::-1]])
+    with blend_points(out, poly, PATH_ALPHA):
+        if plan_accel is None:
+            # Legacy flat-green path — single fillPoly.
+            cv2.fillPoly(out, [poly], PATH_FILL_BGR, lineType=cv2.LINE_AA)
+            return
 
-    # Color each quad between i and i+1 by the avg accel of those samples.
-    a_valid = plan_accel[valid]
-    overlay = out.copy()
-    for i in range(len(left) - 1):
-        quad = np.array([left[i], left[i + 1], right[i + 1], right[i]],
-                        dtype=np.int32)
-        a_avg = float((a_valid[i] + a_valid[i + 1]) / 2.0)
-        color = _accel_to_color(a_avg)
-        cv2.fillPoly(overlay, [quad], color, lineType=cv2.LINE_AA)
-    cv2.addWeighted(overlay, PATH_ALPHA, out, 1.0 - PATH_ALPHA, 0, dst=out)
+        # Color each quad between i and i+1 by the avg accel of those samples.
+        a_valid = plan_accel[valid]
+        for i in range(len(left) - 1):
+            quad = np.array([left[i], left[i + 1], right[i + 1], right[i]],
+                            dtype=np.int32)
+            a_avg = float((a_valid[i] + a_valid[i + 1]) / 2.0)
+            color = _accel_to_color(a_avg)
+            cv2.fillPoly(out, [quad], color, lineType=cv2.LINE_AA)
 
 
 # Times at which we drop a labeled marker along the plan path. Chosen
@@ -392,9 +428,8 @@ def _draw_lead_chevrons(out: np.ndarray, calib: Calibration, decoded) -> None:
                         [px - size, py + size // 2],
                         [px + size, py + size // 2]], dtype=np.int32)
         alpha = 0.4 + 0.5 * p
-        overlay = out.copy()
-        cv2.fillPoly(overlay, [tri], color, lineType=cv2.LINE_AA)
-        cv2.addWeighted(overlay, alpha, out, 1 - alpha, 0, dst=out)
+        with blend_points(out, tri, alpha):
+            cv2.fillPoly(out, [tri], color, lineType=cv2.LINE_AA)
         cv2.polylines(out, [tri], True, color, 2, cv2.LINE_AA)
         # Distance + relative velocity label above the chevron.
         label = f"L{i+1}  {x_m:5.1f} m  {v_rel:+.1f} m/s"
