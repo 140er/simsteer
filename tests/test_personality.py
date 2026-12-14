@@ -224,6 +224,26 @@ def test_first_apply_records_the_baseline_if_none_was_taken():
     assert p.baseline["lead_time_headway_s"] == 2.0
 
 
+def test_standard_is_exact_even_below_the_floors():
+    cfg = ControllerConfig()
+    cfg.lead_min_gap_m = 1.5                   # below the preset floor
+    cfg.lead_time_headway_s = 0.80001
+    before = _values(cfg)
+    p = Personality("Relaxed")
+    p.snapshot(cfg)
+    p.apply(cfg)
+    p.restore(cfg)
+    assert _values(cfg) == before
+    assert p.current(cfg) == "Standard"
+    p.select("Assertive")
+    p.apply(cfg)
+    assert cfg.lead_min_gap_m >= 3.0           # other presets stay floored
+    p.select("Standard")
+    assert p.apply(cfg) is True
+    assert _values(cfg) == before
+    assert p.current(cfg) == "Standard"
+
+
 def test_snapshot_returns_a_copy():
     cfg = ControllerConfig()
     p = Personality()
@@ -243,7 +263,7 @@ def test_state_dict_round_trip():
 
 
 @pytest.mark.parametrize("bad", [None, {}, {"name": "Aggressive"}, {"name": CUSTOM},
-                                 {"name": 3}, "Relaxed", []])
+                                 {"name": 3}, {"name": []}, {"name": {}}, "Relaxed", []])
 def test_bad_state_falls_back_to_standard(bad):
     assert Personality.from_state(bad).selected == "Standard"
 
@@ -296,17 +316,11 @@ def _drive(name: str, gap: float, v: float, lead_v: float, seconds: float) -> di
             "min_gap": min_gap, "onset_gap": onset_gap}
 
 
-def test_following_distance_and_braking_follow_the_presets(capsys):
+def test_following_distance_and_braking_follow_the_presets():
     # Lead at constant speed: every style settles at its own headway gap.
     steady = {n: _drive(n, gap=40.0, v=V_LEAD, lead_v=V_LEAD, seconds=120.0) for n in STYLES}
     # Cruising at 25 m/s toward a lead doing 15 m/s, far ahead.
     closing = {n: _drive(n, gap=200.0, v=V_SET, lead_v=15.0, seconds=60.0) for n in STYLES}
-    with capsys.disabled():
-        print("\nstyle       steady gap (m)  brake onset gap (m)  peak decel (m/s^2)  min gap (m)")
-        for n in STYLES:
-            print(f"{n:<11} {steady[n]['gap']:>13.1f}  {closing[n]['onset_gap']:>19.1f}"
-                  f"  {closing[n]['peak_decel']:>18.2f}  {closing[n]['min_gap']:>11.1f}")
-
     for n, r in steady.items():
         want = Personality(n).values(n)
         assert r["v"] == pytest.approx(V_LEAD, abs=0.3)

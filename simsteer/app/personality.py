@@ -2,8 +2,10 @@
 
 A preset is a handful of multipliers on the player's own longitudinal
 tuning, written into `ControllerConfig` at runtime the same way the tuner
-sliders write them. It never touches a lateral field and never
-`max_speed_mps`. Standard is the player's baseline (the stock defaults until
+sliders write them. It writes speed and pedal limits only, including the
+corner speed cap `max_lat_accel_mps2` (a cap on cornering speed, not a
+steering gain). It never touches a steering or lateral-control field and
+never `max_speed_mps`. Standard is the player's baseline (the stock defaults until
 `snapshot()` records their tuned values), so choosing Standard gives back
 exactly what they had before.
 
@@ -32,7 +34,8 @@ from simsteer.core.control import ControllerConfig
 
 CUSTOM = "Custom"
 
-# The only ControllerConfig fields a preset may write. Longitudinal only.
+# The only ControllerConfig fields a preset may write: following, pedal and
+# corner-speed limits. No steering field.
 WHITELIST: tuple[str, ...] = (
     "lead_time_headway_s",
     "lead_min_gap_m",
@@ -71,6 +74,10 @@ class Preset:
     max_accel_mps2: float = 1.0
     max_lat_accel_mps2: float = 1.0
     lead_gap_p_gain: float = 1.0
+
+    @property
+    def is_identity(self) -> bool:
+        return all(getattr(self, f) == 1.0 for f in WHITELIST)
 
 
 PRESETS: tuple[Preset, ...] = (
@@ -166,9 +173,15 @@ class Personality:
     # ----- values -----
 
     def values(self, name: str) -> dict[str, float]:
-        """Whitelisted values of a preset, clamped to `LIMITS`."""
+        """Whitelisted values of a preset, clamped to `LIMITS`.
+
+        A preset that changes nothing (Standard) returns the baseline as-is,
+        so it is exactly what the player had even if it lies outside `LIMITS`.
+        """
         preset = self._presets[self._check(name)]
         base = self.baseline
+        if preset.is_identity:
+            return base
         return {f: round(clamp(f, base[f] * getattr(preset, f)), _ROUND)
                 for f in WHITELIST}
 
@@ -225,6 +238,8 @@ class Personality:
                    presets: tuple[Preset, ...] = PRESETS) -> Personality:
         """Rebuild from `state()`; anything unreadable falls back to Standard."""
         name = state.get("name") if isinstance(state, dict) else None
+        if not isinstance(name, str):
+            name = None
         known = {p.name for p in presets}
         return cls(name if name in known else DEFAULT, presets)
 
