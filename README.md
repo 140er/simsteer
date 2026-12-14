@@ -244,17 +244,21 @@ with `run-from-source.bat` in step 5. Details are in
 
 ## Audio
 
-SimSteer plays optional chimes on engage/disengage/ready. Files live
-under `assets/` next to the .exe:
+SimSteer ships short, quiet chimes and alert tones. They live under
+`assets/` next to the .exe:
 
-- `engage.wav`
-- `disengage.wav`
-- `denied.wav`
-- `ready.wav`
+- `engage.wav`: rising two-tone
+- `disengage.wav`: falling two-tone
+- `denied.wav`: low double buzz when engaging isn't allowed
+- `ready.wav`: soft chime when calibration completes
+- `alert_info.wav`: single soft tick (info alerts)
+- `alert_warning.wav`: two medium beeps (warning alerts)
+- `alert_immediate.wav`: three urgent beeps (take-over alerts)
 
-Drop your own `.wav` files in; SimSteer gracefully no-ops if a file is
-missing. Keep them short (under ~1 s) and quiet — loud chimes while
-driving are dangerous.
+The tones are original and synthesized; `python tools/make_alert_sounds.py`
+regenerates them. Drop in your own `.wav` files with the same names to
+replace any of them; SimSteer gracefully no-ops if a file is missing. Keep
+them short (under ~1 s) and quiet: loud chimes while driving are dangerous.
 
 ## Where data lives
 

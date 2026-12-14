@@ -9,7 +9,7 @@ For maintainers cutting a new SimSteer release.
       `.scs-sdk-plugin/` and drop the 64-bit `scs-telemetry.dll` at
       `prereqs/scs-telemetry.dll`. Confirm `.scs-sdk-plugin/LICENSE`
       still permits redistribution.
-- [ ] If adding/refreshing audio cues: drop `.wav` files into `assets/`.
+- [ ] If adding/refreshing audio cues: edit and rerun `tools/make_alert_sounds.py` (or drop `.wav` files into `assets/`).
 - [ ] If adding/refreshing screenshots: drop them into `docs/` with the
       names referenced by `pilot/preflight.py`
       (`forza-data-out.png`, `ets2-deadzone.png`, `ac-content-manager.png`).
