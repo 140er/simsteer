@@ -58,7 +58,9 @@ def test_us_sign_is_white_plate_with_border_and_words():
     white = (box > 240).all(axis=2)
     dark = (box < 60).all(axis=2)
     assert white.mean() > 0.55
-    assert dark[:2].all() or dark[:3].any()  # border
+    ring = np.ones(dark.shape, bool)
+    ring[2:-2, 2:-2] = False
+    assert dark[ring].mean() > 0.9  # black border ring
     assert dark[: h // 3].sum() > 40  # "SPEED LIMIT" caption
     assert dark[h // 2 :, 6:-6].sum() > 60  # number
 

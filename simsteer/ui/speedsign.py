@@ -36,7 +36,7 @@ def draw_speed_chip(img, x: int, y: int, text: str, color=COL_ACCENT_GREEN) -> t
     w, h = text_width(text, size, True) + 2 * pad, CHIP_H
     if not _usable(img):
         return w, h
-    cv2.rectangle(img, (x, y), (x + w, y + h), COL_CHIP_BG, -1)
+    cv2.rectangle(img, (x, y), (x + w - 1, y + h - 1), COL_CHIP_BG, -1)
     draw_text(img, text, x + pad, y + 2, color, size, True)
     return w, h
 
@@ -73,8 +73,8 @@ def draw_limit_sign(
         w, h = round(SIGN_SIZE * 0.8), round(SIGN_SIZE * 1.2)
         if not _usable(img):
             return w, h
-        cv2.rectangle(img, (x, y), (x + w, y + h), COL_SIGN_WHITE, -1)
-        cv2.rectangle(img, (x, y), (x + w, y + h), COL_SIGN_BLACK, 2)
+        cv2.rectangle(img, (x, y), (x + w - 1, y + h - 1), COL_SIGN_WHITE, -1)
+        cv2.rectangle(img, (x, y), (x + w - 1, y + h - 1), COL_SIGN_BLACK, 2)
         cx = x + w // 2
         _centered(img, "SPEED", cx, y + 9, w - 8, 9, COL_SIGN_BLACK)
         _centered(img, "LIMIT", cx, y + 20, w - 8, 9, COL_SIGN_BLACK)
@@ -89,4 +89,3 @@ def draw_limit_sign(
     inner = round(d * 0.7)
     _centered(img, number, c[0], c[1] + 1, inner, 24 if len(number) < 3 else 20, COL_SIGN_BLACK)
     return d, d
-
