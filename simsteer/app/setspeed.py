@@ -33,7 +33,8 @@ DEFAULT_SLIDER_CAP_MPS = 25.0
 
 # Ramp limits, m/s per second. Rising is gentle (a posted limit that jumps
 # up is not an invitation to floor it); falling is quick enough to be down
-# at a new, lower limit within a few seconds.
+# at a new, lower limit within a few seconds. At 1.0 a 50 -> 90 km/h climb
+# takes about 11 s; 0.28 would stretch it to about 40 s.
 RISE_MPS2 = 1.0
 FALL_MPS2 = 4.0
 # A stalled frame (loading screen, paused loop) must not buy a big step.
