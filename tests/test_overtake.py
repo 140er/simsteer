@@ -424,8 +424,8 @@ def test_long_dropout_resets_to_idle():
     d.run(10)
     outs = d.run(1.5, **no_lead())
     assert outs[-1].state is S.IDLE
-    assert d.until(S.SUGGESTING) == pytest.approx(d.t - DT, abs=0.2)
-    assert d.t - 11.5 > 30.0       # a full new 30 s was needed
+    # A full new 30 s is needed from when the lead returns at t = 11.5.
+    assert d.until(S.SUGGESTING) == pytest.approx(11.5 + 30.0, abs=0.15)
 
 
 def test_one_second_gap_is_not_tolerated():
