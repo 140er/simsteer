@@ -164,7 +164,7 @@ Only do the game(s) you'll actually drive.
 ### Forza Horizon 5
 - *Settings → HUD and Gameplay → Data Out → **ON***
 - Data Out IP Address: `127.0.0.1`
-- Data Out IP Port: `7777` (must match `--forza-port`)
+- Data Out IP Port: `7777`
 - Data Out Packet Format: **Dash**
 - Camera: bumper or cockpit. Window: windowed/borderless.
 
@@ -228,8 +228,7 @@ check fails.
 4. **INSERT** toggles engage/disengage any time.
 
 See [docs/TUNING.md](TUNING.md) for what every knob does and how to fix
-bad driving, and [docs/ARCHITECTURE.md](ARCHITECTURE.md) for how the
-pipeline works.
+bad driving.
 
 ---
 
@@ -261,15 +260,13 @@ full release/zip checklist.
 | `--game {auto,ets2,ac,forza}` | auto | Which game's telemetry to read. `auto` tries ETS2 → AC → Forza. |
 | `--device {gamepad,wheel}` | gamepad | Output device. gamepad = ViGEm Xbox 360; wheel = vJoy. |
 | `--vjoy-device N` | 1 | vJoy device index when `--device wheel`. |
-| `--forza-port N` | 7777 | UDP port Forza Data Out targets. Must match in-game. |
 | `--max-width N` | 1600 | Cap overlay window width (px). |
 | `--no-gamepad` | off | Run overlay + model but open no virtual device. Skips ViGEm/vJoy preflight. Dry-run. |
 | `--no-tuner` | off | Don't open the tuner window. (You lose the Setup tab too.) |
-| `--no-probe` | off | Disable the active-steering probe used during the calibration wizard. |
 | `--passive-fit-ets2` | off | Allow LiveParams to learn while disengaged on ETS2 (risky — see TUNING.md). |
 | `--force-engage` | off | **Dev only.** Bypass the calibration / FPS / telemetry engage gate. |
-| `--reset-calib` | — | Wipe LiveCalib + LiveParams + wizard flag at startup and recalibrate from zero. |
 | `--record DIR` | — | Record 960 px JPEG frames and telemetry to `DIR` while you drive. Stops after `--seconds` (default 900) or Ctrl+C. |
+| `--seconds N` | 900 | How long `--record` runs. |
 | `--source CLIP` | — | Replay a recorded clip folder (or video) through the loop instead of the screen. No device output; starts from the clip's saved state and never touches yours. |
 | `--headless` | off | No window, no tuner, no keys. |
 | `--max-frames N` | — | Stop after N frames. |

@@ -10,8 +10,7 @@ persist to disk.
 > removed because each one read a signal that was itself a function of
 > the value being tuned — so the loops fed themselves and ran away. What
 > remains is mostly static knobs + comma's own online learners
-> (LiveParams ≈ `paramsd`, LiveCalib ≈ `calibrationd`). See
-> [ARCHITECTURE.md](ARCHITECTURE.md).
+> (LiveParams ≈ `paramsd`, LiveCalib ≈ `calibrationd`).
 
 ---
 
