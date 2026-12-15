@@ -33,8 +33,13 @@ profile = "strict"
 # Seeds are [a, b, c] in axis = a*wheel + b*wheel*v^2 + c, used until the
 # first fit is saved.
 [liveparams.gamepad]
-# ETS2's gamepad rack assist is variable-ratio, about 4.2 axis/rad at 22 m/s.
-seed = [3.5, 0.0015, 0.0]
+# With the setup this profile asks for (wheel-style absolute steering, zero
+# deadzone) the gamepad rack is linear. Measured on live drives from 5 to
+# 25 m/s: 1.43 axis/rad at every speed, the wheel angle moving in the same
+# frame as the game input. The old [3.5, 0.0015, 0] seed over-steered about
+# 2.5 times until the fit ran, and its speed term stayed in the fit after.
+seed = [1.43, 0.0, 0.0]
+lag_frames = 0
 
 [liveparams.wheel]
 # vJoy bypasses the gamepad rack assist, so the rack is linear in speed.

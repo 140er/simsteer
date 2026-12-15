@@ -20,7 +20,7 @@ def test_ets2_wheel_profile_uses_the_measured_scale_and_lag():
     lp = get_profile("ets2").liveparams
     assert lp.seeds["wheel"] == (1.41, 0.0, 0.0)
     assert getattr(lp, "lags", {}).get("wheel") == 1
-    assert "gamepad" not in getattr(lp, "lags", {})  # keeps the gate's 5 frames
+    assert lp.lags.get("gamepad") == 0  # measured too: tests/test_ets2_gamepad_rack.py
 
 
 def ets2_params(device: str) -> LiveParams:
@@ -33,7 +33,7 @@ def test_lag_follows_the_device_and_a_switch():
     lp = ets2_params("wheel")
     assert lp.lag_frames == 1
     lp.switch_device("gamepad")
-    assert lp.lag_frames == 5 and lp._axis_buf.maxlen == 6
+    assert lp.lag_frames == 0 and lp._axis_buf.maxlen == 1
     lp.switch_device("wheel")
     assert lp.lag_frames == 1 and lp._axis_buf.maxlen == 2
 
