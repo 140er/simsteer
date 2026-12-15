@@ -12,7 +12,11 @@ from simsteer.app.settings import Settings
 from simsteer.calib.flow import CalibFlow, Step
 from simsteer.calib.steering import OutputDirection
 from simsteer.core.learners.liveparams import LiveParams
+from simsteer.games.base import get_profile
 from test_steering_direction import _bends, _flow, _plan, _probe_output
+
+# The plant's rack is the one the profile seeds: axis per radian of wheel angle.
+PLANT_GAIN = get_profile("ets2").liveparams.seeds["gamepad"][0]
 
 
 def run_plant(monkeypatch, tmp_path, *, polarity=-1, convention=1, inversion=1,
@@ -94,9 +98,9 @@ def run_plant(monkeypatch, tmp_path, *, polarity=-1, convention=1, inversion=1,
             if st.t < 16.0:
                 # The player drives both bends. No fitted signs or gains
                 # are injected; LiveParams uses its real seed and updates.
-                st.game = inversion * 3.5 * 0.022 * math.sin(st.t * 0.65)
+                st.game = inversion * PLANT_GAIN * 0.022 * math.sin(st.t * 0.65)
                 history.append(st.game)
-                st.phi = history.popleft() / (inversion * 3.5)
+                st.phi = history.popleft() / (inversion * PLANT_GAIN)
                 st.raw = st.game
             else:
                 st.speed = 22.0 if moving or st.engaged else 0.0
@@ -119,7 +123,7 @@ def run_plant(monkeypatch, tmp_path, *, polarity=-1, convention=1, inversion=1,
                 alpha = 1 if smoothing_s == 0 else 1 - math.exp(-dt / smoothing_s)
                 st.smooth += alpha * (delayed - st.smooth)
                 st.game = 0.0 if no_response else st.smooth + human
-                st.phi = st.game / (inversion * 3.5)
+                st.phi = st.game / (inversion * PLANT_GAIN)
             if flow.output_direction.ready and st.first_verified is None:
                 st.first_verified = st.t
             return np.zeros((2, 2, 3), np.uint8)
