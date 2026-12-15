@@ -344,3 +344,64 @@ def test_explicit_flag_edits_can_replace_cli_overrides(tuner, monkeypatch, attr,
 
     monkeypatch.setattr(loop, "run", run)
     assert main(["--game", "ets2", "--force-engage", "--passive-fit", "--no-gamepad"]) == 0
+
+
+@pytest.fixture
+def style_tuner():
+    import customtkinter as ctk
+    from simsteer.app.driving_style import DrivingStyle
+    from simsteer.app.manual import ManualInputs
+    from simsteer.app.settings import Settings
+    from simsteer.core.calibration import Calibration
+    from simsteer.core.control import ControllerConfig
+    from simsteer.core.learners.liveparams import LiveParams
+    from simsteer.ui.tuner import Tuner
+
+    ctk.set_appearance_mode("dark")
+    root = ctk.CTk()
+    cfg, settings = ControllerConfig(), Settings()
+    style = DrivingStyle(cfg, settings)
+    style.start()
+    tuner = Tuner(
+        Calibration(), cfg, ManualInputs(), live_params=LiveParams(), game="ets2",
+        settings=settings, driving_style=style, start_thread=False,
+    )
+    tuner._build_ui(root)
+    tuner._build_workbench()
+    root.update()
+    yield tuner
+    root.destroy()
+    tuner._root = None
+
+
+def test_driving_style_selector_applies_presets_and_marks_custom(style_tuner):
+    from simsteer.core.control import ControllerConfig
+
+    t = style_tuner
+    stock = ControllerConfig()
+    assert t._style_picker.get() == "Standard" and t._style_label.cget("text") == "Standard"
+    t._style_picker.set("Relaxed")
+    t._on_style_pick("Relaxed")
+    assert t.ctrl_cfg.lead_time_headway_s > stock.lead_time_headway_s
+    headway = next(n for n in t._numbers if n.spec.attr == "lead_time_headway_s")
+    assert float(headway.var.get()) == pytest.approx(t.ctrl_cfg.lead_time_headway_s, abs=0.03)
+    headway.var.set("2.00")
+    t._commit_number(headway)
+    assert t._style_label.cget("text") == "Custom"
+    assert t._style_picker.get() == ""
+    # The slider edit is saved; the preset's other values are not.
+    saved = ControllerConfig.load("ets2")
+    assert saved.lead_time_headway_s == pytest.approx(2.0)
+    assert saved.max_decel_mps2 == stock.max_decel_mps2
+    t._on_style_pick("Assertive")
+    assert t._style_label.cget("text") == "Assertive"
+    assert t.settings.driving_style == "assertive"
+
+
+def test_tuner_save_all_never_writes_preset_values(style_tuner):
+    from simsteer.core.control import ControllerConfig
+
+    t = style_tuner
+    t._on_style_pick("Relaxed")
+    t._save_all()
+    assert ControllerConfig.load("ets2").lead_min_gap_m == ControllerConfig().lead_min_gap_m

@@ -311,6 +311,29 @@ Collapsed by default; the defaults are sane. Key knobs: `max_speed_mps`
 `lead_time_headway_s` (ACC following gap), `lead_ttc_brake_s` (AEB
 threshold).
 
+### Driving style
+
+Three presets change how the truck follows and brakes: **Relaxed**
+(longer gap, earlier and gentler braking and acceleration, slower
+corners), **Standard** (your own tuning, unchanged) and **Assertive**
+(closer gap, firmer pedals, faster corners). Press **Home** (works while
+the game has focus) to cycle Relaxed, Standard, Assertive; a banner shows
+the new style. The Speed & ACC section of the workbench has the same
+selector. The choice is remembered between sessions (`driving_style` in
+the settings file); the default is Standard, which changes nothing.
+
+A preset scales six values: `lead_time_headway_s`, `lead_min_gap_m`,
+`max_decel_mps2`, `max_accel_mps2`, `max_lat_accel_mps2` and
+`lead_gap_p_gain`. It never touches steering, and the headway never goes
+below 1.0 s. The presets work from the values you had when SimSteer
+started, so a tuned Standard stays yours.
+
+Moving any of those six sliders shows **Custom**: the preset stops
+applying and your slider value is used. The preset's own values are never
+written to the saved controller config; only your tuned values (and any
+slider you moved) are. Picking a preset again starts from your edited
+values.
+
 ---
 
 ## Manual override + bind helper
