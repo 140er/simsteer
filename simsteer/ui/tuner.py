@@ -129,6 +129,7 @@ class Tuner:
         wizard=None,
         cal_routine=None,
         calib_flow=None,
+        driving_style=None,
         *,
         start_thread: bool = True,
     ):
@@ -137,6 +138,8 @@ class Tuner:
         self.settings = settings if settings is not None else Settings()
         self.probe, self.live_calib = probe, live_calib
         self.wizard, self.cal_routine, self.calib_flow = wizard, cal_routine, calib_flow
+        self.driving_style = driving_style
+        self._style_picker = self._style_label = None
         self._startup_game = game or self.settings.game
         self._selected_game = self._startup_game
         self._restart_request = None
@@ -509,6 +512,8 @@ class Tuner:
     def _build_speed(self, parent):
         group = self._make_group(parent, "Speed & ACC")
         self._add_switch(group, "ACC", lambda: self.ctrl_cfg.lead_follow_enabled, self._set_acc)
+        if self.driving_style is not None:
+            self._build_driving_style(group)
         for attr, label, lo, hi, step, fmt in [
             ("long_anticipation_s", "Speed anticipation (s)", 0, 6, 0.05, "{:.2f}"),
             ("max_accel_mps2", "Max accel (m/s²)", 0.5, 5, 0.1, "{:.1f}"),
@@ -524,6 +529,46 @@ class Tuner:
             ("lead_ttc_brake_s", "AEB time to collision (s)", 0.5, 5, 0.1, "{:.1f}"),
         ]:
             self._add_number(group, _NumberSpec(self.ctrl_cfg, attr, label, lo, hi, step, fmt))
+
+    def _build_driving_style(self, group):
+        row = self._row(group, "Driving style")
+        ctk.CTkLabel(
+            row, text="Driving style", anchor="w", text_color=INK, height=23,
+            font=ctk.CTkFont(size=12),
+        ).pack(side="left", padx=(0, 6))
+        self._style_label = ctk.CTkLabel(
+            row, text="", anchor="e", width=58, text_color=MUTED, font=ctk.CTkFont(size=11)
+        )
+        self._style_label.pack(side="right")
+        self._style_picker = ctk.CTkSegmentedButton(
+            row,
+            values=list(self.driving_style.names),
+            height=23,
+            fg_color=FIELD,
+            selected_color="#44484c",
+            selected_hover_color="#505458",
+            unselected_color=FIELD,
+            unselected_hover_color="#393c3f",
+            command=self._on_style_pick,
+        )
+        self._style_picker.pack(side="right", padx=(0, 6))
+        self._sync_style()
+
+    def _on_style_pick(self, name):
+        self.driving_style.select(name)
+        self._sync_controls()
+
+    def _sync_style(self):
+        if self._style_picker is None:
+            return
+        current = self.driving_style.current()
+        if current in self.driving_style.names:
+            if self._style_picker.get() != current:
+                self._style_picker.set(current)
+        elif self._style_picker.get():
+            self._style_picker.set("")
+        if self._style_label.cget("text") != current:
+            self._style_label.configure(text=current)
 
     def _build_hotkeys(self, parent):
         group = self._make_group(parent, "Hotkeys")
@@ -671,6 +716,7 @@ class Tuner:
             self._workbench.withdraw()
 
     def _sync_controls(self, force_obj=None):
+        self._sync_style()
         for field in self._numbers:
             field.sync(force=field.spec.obj is force_obj)
         for sw, get in self._switches:
@@ -812,7 +858,9 @@ class Tuner:
         if obj is self.manual:
             return True
         try:
-            if obj is self.calib or obj is self.ctrl_cfg:
+            if obj is self.ctrl_cfg and self.driving_style is not None:
+                self.driving_style.save(game=self.game)
+            elif obj is self.calib or obj is self.ctrl_cfg:
                 obj.save(game=self.game)
             else:
                 obj.save()

@@ -67,6 +67,10 @@ HOTKEYS: list[Hotkey] = [
     Hotkey("nav_clear", "End", "NAV: clear queue",
            "Drops any pending NAV maneuvers.",
            "Driving", "global"),
+    Hotkey("driving_style", "Home", "Driving style",
+           "Cycles Relaxed, Standard and Assertive: following distance, "
+           "braking and acceleration softness, corner speed.",
+           "Driving", "global"),
 
     # View
     Hotkey("quit", "Q", "Quit",
