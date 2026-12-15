@@ -11,7 +11,6 @@ wheel (vJoy).
 |---|---|
 | **[docs/SETUP.md](docs/SETUP.md)** | **Start here.** Full from-scratch setup: Python, deps, model fetch, drivers, per-game config, camera FOV, first run. |
 | [docs/TUNING.md](docs/TUNING.md) | Every tuner knob, the calibration workflow, and a symptom→fix cheat sheet. |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How the capture→model→controller→output pipeline works and what's a comma port vs ours. |
 | [RELEASE.md](RELEASE.md) | Maintainer release / build / zip checklist. |
 
 There are two ways to run SimSteer:
@@ -223,61 +222,6 @@ driving are dangerous.
 To start calibration over for a game, delete the matching files in
 `%LOCALAPPDATA%\SimSteer\` (e.g. `livecalib_state_ets2.json`,
 `liveparams_ets2_gamepad.json`, `first_drive_done_ets2.flag`).
-
-## Dev install
-
-For working on SimSteer itself (not just running it). This is the quick
-version — [docs/SETUP.md](docs/SETUP.md) has the full walkthrough
-including drivers, per-game config, and the manual FOV step.
-
-```powershell
-py -3.11 -m venv .venv
-& ".\.venv\Scripts\Activate.ps1"
-pip install -r requirements.txt
-pip install pyinstaller       # only needed to build .exe
-pip install pyvjoy            # only needed for --device wheel
-python tools\fetch_model.py
-```
-
-Run directly:
-
-```powershell
-python -m pilot.main
-python -m pilot.main --no-gamepad     # dry run, no virtual pad output
-python -m pilot.main --device wheel   # vJoy wheel instead of ViGEm pad
-python -m pilot.main --force-engage   # bypass calibration gate (DEV ONLY)
-```
-
-Build the .exe:
-
-```powershell
-.\build.bat
-```
-
-Output lands in `dist\SimSteer\`. See [RELEASE.md](RELEASE.md) for the
-full release checklist.
-
-## What it does (architecture)
-
-- ~20 Hz screen capture (DXGI desktop duplication via dxcam)
-- Frame warp onto openpilot's fixed virtual cameras (`warp.py`)
-- Two-stage ONNX inference: `driving_vision.onnx` (DirectML) → `driving_policy.onnx` (CPU)
-- Plan + lane decoding (openpilot's postprocess math)
-- Feed-forward lateral controller with online steering-rack fitting
-  (`LiveParams`, ports openpilot's `paramsd`) + a slow closed-loop
-  wheel-angle trim
-- Online camera-pose calibration (`LiveCalib`, ports openpilot's
-  `calibrationd`). Camera **FOV is static / manual** — set once to match
-  the game.
-- Virtual output: ViGEm Xbox 360 pad or vJoy wheel
-
-Steering timing (`lookahead_s` = actuator delay, `curvature_anticipation_s`
-= lead buffer) and `steer_authority` are **static knobs**, matching how
-openpilot ships per-car constants rather than tuning them online. Four
-earlier online auto-tuners were removed for running away — see
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#removed-auto-tuners-and-why).
-
-The model is comma.ai's; the bridge is ours.
 
 ## License
 

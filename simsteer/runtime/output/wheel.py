@@ -35,6 +35,8 @@ Same interface as `pilot.gamepad.Gamepad` so main.py can swap them.
 """
 from __future__ import annotations
 
+from simsteer.runtime.output.clamp import clamp_unit
+
 
 # vJoy axis values are 16-bit unsigned. Range 0x0001..0x8000, with
 # 0x4000 as center for a bidirectional axis like steering. Some
@@ -110,7 +112,7 @@ class Wheel:
         the AI is disengaged."""
         if not self._engaged and not force:
             return
-        x = max(-1.0, min(1.0, float(x)))
+        x = clamp_unit(x, -1.0, 1.0)
         # Linear map [-1, +1] -> [VJOY_AXIS_MIN, VJOY_AXIS_MAX]
         v = int(round(VJOY_AXIS_CTR + x * (VJOY_AXIS_CTR - VJOY_AXIS_MIN)))
         v = max(VJOY_AXIS_MIN, min(VJOY_AXIS_MAX, v))
@@ -125,8 +127,8 @@ class Wheel:
         disengaged."""
         if not self._engaged and not force:
             return
-        throttle = max(0.0, min(1.0, float(throttle)))
-        brake = max(0.0, min(1.0, float(brake)))
+        throttle = clamp_unit(throttle, 0.0, 1.0)
+        brake = clamp_unit(brake, 0.0, 1.0)
         t = VJOY_AXIS_MIN + int(round(throttle * (VJOY_AXIS_MAX - VJOY_AXIS_MIN)))
         b = VJOY_AXIS_MIN + int(round(brake * (VJOY_AXIS_MAX - VJOY_AXIS_MIN)))
         self._dev.set_axis(self._pyvjoy.HID_USAGE_Y, t)

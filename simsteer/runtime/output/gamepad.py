@@ -14,6 +14,8 @@ constructing the gamepad raises a clear error.
 
 from __future__ import annotations
 
+from simsteer.runtime.output.clamp import clamp_unit
+
 
 class GamepadError(RuntimeError):
     pass
@@ -69,7 +71,7 @@ class Gamepad:
         pad even when the AI is disengaged."""
         if not self._engaged and not force:
             return
-        x = max(-1.0, min(1.0, float(x)))
+        x = clamp_unit(x, -1.0, 1.0)
         self._pad.left_joystick_float(x_value_float=x, y_value_float=0.0)
         self._pad.update()
 
@@ -81,8 +83,8 @@ class Gamepad:
         when the AI is disengaged."""
         if not self._engaged and not force:
             return
-        throttle = max(0.0, min(1.0, float(throttle)))
-        brake = max(0.0, min(1.0, float(brake)))
+        throttle = clamp_unit(throttle, 0.0, 1.0)
+        brake = clamp_unit(brake, 0.0, 1.0)
         self._pad.right_trigger_float(value_float=throttle)
         self._pad.left_trigger_float(value_float=brake)
         self._pad.update()
