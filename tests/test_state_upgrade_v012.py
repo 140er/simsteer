@@ -91,6 +91,7 @@ def test_v012_saved_values_are_preserved(name, step, through_import, tmp_path, m
     elif name.startswith("calibration"):
         restored = asdict(Calibration.load(game="ets2"))
     else:
-        restored = asdict(Settings.load())
+        # Newer builds add settings fields; saved values must survive unchanged.
+        restored = {k: v for k, v in asdict(Settings.load()).items() if k in raw}
     assert restored == raw
     assert not take_state_warnings(target)
