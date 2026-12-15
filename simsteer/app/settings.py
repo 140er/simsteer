@@ -20,6 +20,16 @@ from simsteer.state import snapshot_exists, atomic_save_json, loaded_value as _l
 
 _SETTINGS_FILE = "settings.json"
 
+# Numeric fields with an inclusive (min, max) range; a stored value
+# outside it falls back to the default.
+_LIMITS = {"vjoy_device": (1, 16), "forza_port": (1, 65535),
+           "max_width": (160, 32768), "speed_limit_offset_kmh": (-20.0, 30.0)}
+
+# String fields restricted to a fixed set; anything else falls back to
+# the default.
+_CHOICES = {"driving_style": ("relaxed", "standard", "assertive"),
+            "speed_mode": ("manual", "cruise", "limit")}
+
 
 @dataclass
 class Settings:
@@ -59,6 +69,38 @@ class Settings:
     # the Hotkeys tab. Stored as a list for JSON friendliness; lookup
     # treats it as a set.
     disabled_hotkeys: list[str] = None  # type: ignore[assignment]
+    # Driving style: "relaxed", "standard" or "assertive". Shapes how
+    # firmly the car follows the lane. Default "standard" keeps the
+    # current behaviour.
+    driving_style: str = "standard"
+    # How the target speed is chosen: "manual" (the driver controls
+    # speed, as today), "cruise" (hold a set speed) or "limit" (follow
+    # the posted limit). Default "manual" so nothing changes until the
+    # user opts in.
+    speed_mode: str = "manual"
+    # Km/h added to the posted limit when speed_mode is "limit"
+    # (-20 to +30; negative drives under the limit). Default 0.0 =
+    # exactly the limit.
+    speed_limit_offset_kmh: float = 0.0
+    # Play alert sounds for the new alerts. Default ON because an
+    # alert nobody hears is no alert; only the new alert paths use it,
+    # existing sounds are unaffected.
+    alerts_sound: bool = True
+    # Spoken co-driver callouts for alerts. Default OFF: voice is
+    # intrusive, so it is opt-in.
+    alerts_codriver: bool = False
+    # Adjust driving for the load being hauled. Default OFF so the
+    # tuned behaviour stays as is until enabled.
+    load_aware: bool = False
+    # Coach overtakes (when it is clear to pass). Default OFF; opt-in
+    # since it adds prompts to the driving view.
+    overtake_coach: bool = False
+    # Keep a short clip around notable moments. Default OFF because it
+    # writes video to disk.
+    moment_clip: bool = False
+    # Write a summary report at the end of a trip. Default OFF because
+    # it writes a file after every session.
+    trip_report: bool = False
 
     def __post_init__(self) -> None:
         # Dataclass defaults for mutable types (list/dict) can't be
@@ -105,10 +147,10 @@ class Settings:
                 continue
             try:
                 value = _loaded_value(v, hints[k])
-                limits = {"vjoy_device": (1, 16), "forza_port": (1, 65535),
-                          "max_width": (160, 32768)}
-                if k in limits and not limits[k][0] <= value <= limits[k][1]:
+                if k in _LIMITS and not _LIMITS[k][0] <= value <= _LIMITS[k][1]:
                     raise ValueError("setting out of range")
+                if k in _CHOICES and value not in _CHOICES[k]:
+                    raise ValueError("unknown setting choice")
                 kwargs[k] = value
             except (TypeError, ValueError, OverflowError):
                 print(f"warning: invalid setting {k!r}; using default")
