@@ -18,13 +18,15 @@ struct Ctl {            // written by SimSteer, read here (except the stats)
     volatile LONG magic;        // 'SSDC'
     volatile LONG mode;         // 0 pass through, 1 hold device camera, 2 interleave
     volatile LONG period;       // interleave: one device frame every `period` frames (>= 2)
-    volatile LONG phase;        // presents between selecting a camera and seeing it
+    volatile LONG phase;        // presents between asking for a camera and seeing it; < 0: measure
     volatile LONG show_all;     // 1: also show device frames (debug)
-    volatile LONG frames;       // stats: rendering frames seen by the input callback
+    volatile LONG frames;       // stats: input callbacks that started a frame
     volatile LONG presents;     // stats: Present calls
     volatile LONG exported;     // stats: device frames written
     volatile LONG last_error;
-    volatile LONG copy_us;      // stats: last copy time
+    volatile LONG copy_us;      // stats: time spent in the last frame read-back
+    volatile LONG measured;     // stats: measured phase, -1 until known
+    volatile LONG late;         // stats: read-backs that had to wait for the GPU
 };
 struct FrameHeader { LONG magic, width, height, stride, seq, cam; LONGLONG qpc; };
 static const LONG MAX_BYTES = 3840 * 2160 * 4;
@@ -64,57 +66,116 @@ SCSAPI_RESULT input_event(scs_input_event_t *const e, const scs_u32_t flags, con
 
 typedef HRESULT (STDMETHODCALLTYPE *Present_t)(IDXGISwapChain *, UINT, UINT);
 static Present_t g_present; static void **g_slot;
-static ID3D11Texture2D *g_staging; static UINT g_sw, g_sh; static DXGI_FORMAT g_sf;
+static ID3D11Texture2D *g_staging[2]; static D3D11_TEXTURE2D_DESC g_desc;
+static int g_filled = -1, g_next;          // staging texture holding an unread device frame
 
-static void export_frame(IDXGISwapChain *sc) {
-    ID3D11Texture2D *back = NULL; ID3D11Device *dev = NULL; ID3D11DeviceContext *ctx = NULL;
-    if (FAILED(sc->GetBuffer(0, __uuidof(ID3D11Texture2D), (void **)&back))) { g_ctl->last_error = 1; return; }
-    back->GetDevice(&dev); dev->GetImmediateContext(&ctx);
-    D3D11_TEXTURE2D_DESC d; back->GetDesc(&d);
-    if (!g_staging || d.Width != g_sw || d.Height != g_sh || d.Format != g_sf) {
-        if (g_staging) g_staging->Release();
-        D3D11_TEXTURE2D_DESC s = d; s.Usage = D3D11_USAGE_STAGING; s.BindFlags = 0; s.MiscFlags = 0;
-        s.CPUAccessFlags = D3D11_CPU_ACCESS_READ; s.SampleDesc.Count = 1; s.SampleDesc.Quality = 0;
-        g_staging = NULL;
-        if (FAILED(dev->CreateTexture2D(&s, NULL, &g_staging))) g_ctl->last_error = 2;
-        g_sw = d.Width; g_sh = d.Height; g_sf = d.Format;
+static bool ensure_staging(ID3D11Device *dev, const D3D11_TEXTURE2D_DESC &d) {
+    if (g_staging[0] && d.Width == g_desc.Width && d.Height == g_desc.Height && d.Format == g_desc.Format) return true;
+    for (int i = 0; i < 2; i++) { if (g_staging[i]) g_staging[i]->Release(); g_staging[i] = NULL; }
+    D3D11_TEXTURE2D_DESC s = d; s.Usage = D3D11_USAGE_STAGING; s.BindFlags = 0; s.MiscFlags = 0;
+    s.CPUAccessFlags = D3D11_CPU_ACCESS_READ; s.SampleDesc.Count = 1; s.SampleDesc.Quality = 0;
+    g_filled = -1;
+    for (int i = 0; i < 2; i++) if (FAILED(dev->CreateTexture2D(&s, NULL, &g_staging[i]))) { g_ctl->last_error = 2; return false; }
+    g_desc = d; return true;
+}
+
+static void copy_back(ID3D11DeviceContext *ctx, ID3D11Texture2D *back, ID3D11Texture2D *to) {
+    if (g_desc.SampleDesc.Count > 1) ctx->ResolveSubresource(to, 0, back, 0, g_desc.Format);
+    else ctx->CopyResource(to, back);
+}
+
+// Write a finished device frame to shared memory. With `wait` false it gives up
+// while the GPU is still busy, so the game is not held up.
+static bool publish(ID3D11DeviceContext *ctx, bool wait) {
+    if (g_filled < 0) return true;
+    LARGE_INTEGER t0, t1, fq; QueryPerformanceCounter(&t0);
+    D3D11_MAPPED_SUBRESOURCE m;
+    HRESULT hr = ctx->Map(g_staging[g_filled], 0, D3D11_MAP_READ, wait ? 0 : D3D11_MAP_FLAG_DO_NOT_WAIT, &m);
+    if (hr == DXGI_ERROR_WAS_STILL_DRAWING) return false;
+    if (FAILED(hr)) { g_ctl->last_error = 3; g_filled = -1; return true; }
+    LONG bytes = (LONG)(m.RowPitch * g_desc.Height);
+    if (bytes <= MAX_BYTES) {
+        g_frame->seq |= 1;                                   // odd: being written
+        memcpy((char *)(g_frame + 1), m.pData, bytes);
+        g_frame->width = g_desc.Width; g_frame->height = g_desc.Height; g_frame->stride = m.RowPitch;
+        g_frame->cam = (LONG)g_desc.Format; QueryPerformanceCounter(&t1); g_frame->qpc = t1.QuadPart;
+        g_frame->seq += 1;                                   // even: complete
+        InterlockedIncrement(&g_ctl->exported);
+        QueryPerformanceFrequency(&fq); g_ctl->copy_us = (LONG)((t1.QuadPart - t0.QuadPart) * 1000000 / fq.QuadPart);
+    } else g_ctl->last_error = 4;
+    ctx->Unmap(g_staging[g_filled], 0);
+    if (wait) InterlockedIncrement(&g_ctl->late);
+    g_filled = -1;
+    return true;
+}
+
+// Measuring the delay: ask for the device camera for one frame in eight, show
+// every frame, and see which present looks least like the cab.
+static int g_cal_pos = -1, g_cal_votes[3], g_cal_n; static float g_cal_ref[64], g_cal_diff[8];
+static void signature(ID3D11DeviceContext *ctx, ID3D11Texture2D *back, float out[64]) {
+    copy_back(ctx, back, g_staging[1]);
+    D3D11_MAPPED_SUBRESOURCE m; memset(out, 0, 64 * sizeof(float));
+    if (FAILED(ctx->Map(g_staging[1], 0, D3D11_MAP_READ, 0, &m))) return;
+    for (int cy = 0; cy < 8; cy++) for (int cx = 0; cx < 8; cx++) {
+        unsigned sum = 0, n = 0;
+        for (UINT y = cy * g_desc.Height / 8; y < (cy + 1) * g_desc.Height / 8; y += 8) {
+            const unsigned char *row = (const unsigned char *)m.pData + y * m.RowPitch;
+            for (UINT x = cx * g_desc.Width / 8; x < (cx + 1) * g_desc.Width / 8; x += 8) { sum += row[x * 4 + 1]; n++; }
+        }
+        out[cy * 8 + cx] = n ? (float)sum / n : 0;
     }
-    if (g_staging) {
-        LARGE_INTEGER t0, t1, fq; QueryPerformanceCounter(&t0);
-        if (d.SampleDesc.Count > 1) ctx->ResolveSubresource(g_staging, 0, back, 0, d.Format);
-        else ctx->CopyResource(g_staging, back);
-        D3D11_MAPPED_SUBRESOURCE m;
-        if (SUCCEEDED(ctx->Map(g_staging, 0, D3D11_MAP_READ, 0, &m))) {
-            LONG bytes = (LONG)(m.RowPitch * d.Height);
-            if (bytes <= MAX_BYTES) {
-                g_frame->seq |= 1;                                   // odd: being written
-                memcpy((char *)(g_frame + 1), m.pData, bytes);
-                g_frame->width = d.Width; g_frame->height = d.Height; g_frame->stride = m.RowPitch;
-                g_frame->cam = (LONG)d.Format; QueryPerformanceCounter(&t1); g_frame->qpc = t1.QuadPart;
-                g_frame->seq += 1;                                   // even: complete
-                InterlockedIncrement(&g_ctl->exported);
-                QueryPerformanceFrequency(&fq); g_ctl->copy_us = (LONG)((t1.QuadPart - t0.QuadPart) * 1000000 / fq.QuadPart);
-            } else g_ctl->last_error = 4;
-            ctx->Unmap(g_staging, 0);
-        } else g_ctl->last_error = 3;
-    }
-    ctx->Release(); dev->Release(); back->Release();
+    ctx->Unmap(g_staging[1], 0);
 }
 
 static HRESULT STDMETHODCALLTYPE hooked_present(IDXGISwapChain *sc, UINT sync, UINT flags) {
     if (!g_ctl || (flags & DXGI_PRESENT_TEST)) return g_present(sc, sync, flags);
     LONG p = InterlockedIncrement(&g_ctl->presents);      // this present finishes frame p
     LONG mode = g_ctl->mode, period = g_ctl->period < 2 ? 2 : g_ctl->period;
-    // The frame shown now was built with the camera asked for `1 + phase` presents ago.
-    int cam = g_history[(p - (g_ctl->phase & 3)) & 7];
-    int next = mode == 1 ? 1 : mode == 2 ? ((p + 1) % period == 0) : (g_selected > 0 ? 0 : -1);
-    g_history[(p + 1) & 7] = next > 0;
-    g_want = next;
-    if (cam == 1 && (mode == 1 || mode == 2)) {
-        export_frame(sc);
-        if (mode == 2 && !g_ctl->show_all) return S_OK;   // keep the cab on screen
+    if (mode != 1 && mode != 2) {
+        g_want = g_selected > 0 ? 0 : -1; g_cal_pos = -1; g_filled = -1;
+        g_history[(p + 1) & 7] = 0;
+        return g_present(sc, sync, flags);
     }
-    return g_present(sc, sync, flags);
+    ID3D11Texture2D *back = NULL; ID3D11Device *dev = NULL; ID3D11DeviceContext *ctx = NULL;
+    if (FAILED(sc->GetBuffer(0, __uuidof(ID3D11Texture2D), (void **)&back))) { g_ctl->last_error = 1; return g_present(sc, sync, flags); }
+    back->GetDevice(&dev); dev->GetImmediateContext(&ctx);
+    D3D11_TEXTURE2D_DESC d; back->GetDesc(&d);
+    bool hide = false;
+    if (ensure_staging(dev, d)) {
+        LONG phase = g_ctl->phase >= 0 ? (g_ctl->phase & 3) : g_ctl->measured;
+        if (mode == 2 && phase < 0) {                     // measuring
+            if (g_cal_pos < 0) { g_cal_pos = 0; g_cal_n = 0; }
+            float sig[64]; signature(ctx, back, sig);
+            if (g_cal_pos == 0) memcpy(g_cal_ref, sig, sizeof(sig));
+            float diff = 0; for (int i = 0; i < 64; i++) diff += sig[i] > g_cal_ref[i] ? sig[i] - g_cal_ref[i] : g_cal_ref[i] - sig[i];
+            g_cal_diff[g_cal_pos] = diff;
+            g_want = g_cal_pos == 0 ? 1 : 0;              // the frame after position 0 is asked from the device
+            if (++g_cal_pos == 8) {
+                int best = 1; for (int j = 2; j < 8; j++) if (g_cal_diff[j] > g_cal_diff[best]) best = j;
+                g_cal_votes[g_cal_n++] = best - 1;
+                g_cal_pos = 0;
+                if (g_cal_n == 3) {
+                    if (g_cal_votes[0] == g_cal_votes[1] && g_cal_votes[1] == g_cal_votes[2] && g_cal_votes[0] <= 3) g_ctl->measured = g_cal_votes[0];
+                    else { g_ctl->last_error = 5; g_ctl->measured = 2; }
+                    g_cal_pos = -1; g_want = 0;
+                    for (int i = 0; i < 8; i++) g_history[i] = 0;
+                }
+            }
+        } else {
+            int cam = mode == 1 ? 1 : g_history[(p - phase) & 7];
+            int next = mode == 1 ? 1 : ((p + 1) % period == 0);
+            g_history[(p + 1) & 7] = next;
+            g_want = next;
+            if (cam == 1) {
+                if (g_filled >= 0) publish(ctx, true);    // the previous one must go first
+                copy_back(ctx, back, g_staging[g_next]);
+                g_filled = g_next; g_next ^= 1;
+                hide = mode == 2 && !g_ctl->show_all;     // keep the cab on screen
+            } else publish(ctx, false);
+        }
+    }
+    ctx->Release(); dev->Release(); back->Release();
+    return hide ? S_OK : g_present(sc, sync, flags);
 }
 
 static void hook_present() {
@@ -146,7 +207,7 @@ SCSAPI_RESULT scs_input_init(const scs_u32_t version, const scs_input_init_param
     g_ctl = g_ctl_map ? (Ctl *)MapViewOfFile(g_ctl_map, FILE_MAP_ALL_ACCESS, 0, 0, 0) : NULL;
     g_frame = g_frame_map ? (FrameHeader *)MapViewOfFile(g_frame_map, FILE_MAP_ALL_ACCESS, 0, 0, 0) : NULL;
     if (!g_ctl || !g_frame) { g_log(SCS_LOG_TYPE_error, "simsteer_device: no shared memory"); return SCS_RESULT_generic_error; }
-    g_ctl->magic = 0x43445353; g_frame->magic = 0x46445353;
+    g_ctl->magic = 0x43445353; g_frame->magic = 0x46445353; g_ctl->measured = -1;
     static const scs_input_device_input_t inputs[] = {
         {"cam1", "Cab camera", SCS_VALUE_TYPE_bool}, {"cam6", "Device camera", SCS_VALUE_TYPE_bool}};
     scs_input_device_t device; memset(&device, 0, sizeof(device));
@@ -160,7 +221,7 @@ SCSAPI_RESULT scs_input_init(const scs_u32_t version, const scs_input_init_param
 
 SCSAPI_VOID scs_input_shutdown(void) {
     if (g_slot && g_present) { DWORD old; VirtualProtect(g_slot, sizeof(void *), PAGE_READWRITE, &old); *g_slot = (void *)g_present; VirtualProtect(g_slot, sizeof(void *), old, &old); }
-    if (g_staging) { g_staging->Release(); g_staging = NULL; }
+    for (int i = 0; i < 2; i++) if (g_staging[i]) { g_staging[i]->Release(); g_staging[i] = NULL; }
 }
 
 BOOL APIENTRY DllMain(HMODULE, DWORD, LPVOID) { return TRUE; }

@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 import subprocess
 import sys
 import time
@@ -189,6 +190,10 @@ def run(settings: Settings, game: GameProfile | str, *,
     game_id = profile.id
     import_legacy_state()
     state_root = data_dir()
+    if source is None and os.environ.get("SIMSTEER_DEVICE_FRAMES"):
+        # Prototype: frames from the device plugin, the cab stays on screen.
+        from simsteer.runtime.device_frames import DeviceFrames
+        source = DeviceFrames(period=int(os.environ["SIMSTEER_DEVICE_FRAMES"]))
     if source is None:
         source = Capture(CaptureConfig(target_fps=20,
                                        window_processes=tuple(profile.process_names)))

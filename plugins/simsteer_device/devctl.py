@@ -1,7 +1,7 @@
 """devctl.py set mode period phase show_all | stats | grab OUT.png | fps SECONDS"""
 import ctypes, mmap, struct, sys, time
-def ctl(): return mmap.mmap(-1, 40, "Local\\SimSteerDeviceCtl")
-def stats(m): return dict(zip(("magic","mode","period","phase","show_all","frames","presents","exported","last_error","copy_us"), struct.unpack("<10i", m[:40])))
+def ctl(): return mmap.mmap(-1, 48, "Local\\SimSteerDeviceCtl")
+def stats(m): return dict(zip(("magic","mode","period","phase","show_all","frames","presents","exported","last_error","copy_us","measured","late"), struct.unpack("<12i", m[:48])))
 c = sys.argv[1]
 m = ctl()
 if c == "set":
@@ -9,7 +9,7 @@ if c == "set":
 elif c == "stats": print(stats(m))
 elif c == "fps":
     a = stats(m); t = time.time(); time.sleep(float(sys.argv[2])); b = stats(m); dt = time.time() - t
-    print({k: round((b[k]-a[k])/dt, 1) for k in ("frames","presents","exported")}, "copy_us", b["copy_us"], "err", b["last_error"])
+    print({k: round((b[k]-a[k])/dt, 1) for k in ("frames","presents","exported")}, "copy_us", b["copy_us"], "err", b["last_error"], "measured", b["measured"], "late", b["late"]-a["late"])
 elif c == "grab":
     f = mmap.mmap(-1, 32 + 3840*2160*4, "Local\\SimSteerDeviceFrame")
     for _ in range(200):
