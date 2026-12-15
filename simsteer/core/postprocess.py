@@ -199,7 +199,7 @@ def desired_curvature_lag_adjusted(
         delay = actuator_delay + extra_buffer_s
         psi_at_delay     = plan_yaw interpolated at `delay`
         avg_k_desired    = psi_at_delay / (v_ego * delay)
-        cur_k_desired    = plan_yaw_rate[0] / max(plan_v[0], MIN_SPEED)
+        cur_k_desired    = plan_yaw_rate[0] / v_ego
         desired_curvature = 2 * avg_k_desired - cur_k_desired
 
     `extra_buffer_s` is the user-tunable anticipation buffer (default
@@ -230,7 +230,6 @@ def desired_curvature_lag_adjusted(
 
     yaw_col = plan[:, PlanField.EULER.start + 2]              # column 11
     yaw_rate_col = plan[:, PlanField.ORIENTATION_RATE.start + 2]  # column 14
-    v_plan_col = plan[:, PlanField.VELOCITY.start]             # column 3
     t_idxs = np.asarray(T_IDXS, dtype=np.float32)
 
     psi_at_delay = float(np.interp(delay, t_idxs, yaw_col))
@@ -238,9 +237,10 @@ def desired_curvature_lag_adjusted(
 
     # `current_curvature_desired = curvatures[0]` in openpilot — but
     # our model doesn't emit per-step curvature directly, so we infer
-    # it from yaw_rate / v_plan at t=0.
-    v_plan_0 = max(float(v_plan_col[0]), MIN_SPEED)
-    cur_k = float(yaw_rate_col[0]) / v_plan_0
+    # it from the yaw rate at t=0. Both terms divide by the same speed:
+    # with the plan's own speed here, a model that reads speed low made
+    # this term too big, and a steady bend got less than its curvature.
+    cur_k = float(yaw_rate_col[0]) / v
 
     desired_k = 2.0 * avg_k - cur_k
 
@@ -249,7 +249,7 @@ def desired_curvature_lag_adjusted(
     # and simply masking it can miss a tightening curve at the boundary.
     if anticipation_cap:
         horizon = min(1.5 * delay, float(t_idxs[-1]))
-        ks = yaw_rate_col / np.maximum(v_plan_col, MIN_SPEED)
+        ks = yaw_rate_col / v
         window = np.append(ks[t_idxs <= horizon], np.interp(horizon, t_idxs, ks))
         k_cap = float(np.max(np.abs(window)))
         # A straight/heading-only plan has no curve envelope. Preserve

@@ -43,7 +43,9 @@ from the display fallback on a fault or missing capture.
 
 Steering fields are `plan_curvature` (instantaneous model yaw rate / plan
 speed), `raw_k` (lag-adjusted and jerk-limited curvature before authority),
-`steer_authority`, `understeer_ff` (tire-slip multiplier on curvature),
+`settled_k` (the same after the steering deadband), `steer_authority`,
+`curve_gain` (the learned multiplier in bends, 1 on a straight),
+`understeer_ff` (tire-slip multiplier on curvature, applied in bends),
 `feedforward_axis`, `trim_axis`, `probe_axis`, `final_axis`, and
 `executor_axis`. `speed_scale` is the residual longitudinal speed
 correction applied to plan targets. Feed-forward and trim use game input units before the

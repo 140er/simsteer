@@ -2,8 +2,10 @@
 
 LATERAL — feed-forward + slow steady-state trim:
 
-    desired_k    = desired_curvature_from_plan(v_ego, lookahead_s)
-    target_wheel = wheel_sign * atan(desired_k * wheelbase * authority * tire_ff)
+    desired_k    = deadband(desired_curvature_from_plan(v_ego, lookahead_s))
+    bend_gain    = (1 + curve_weight * (learned_curve_gain - 1))
+                   * (1 + curve_weight * (tire_ff - 1))
+    target_wheel = wheel_sign * atan(desired_k * wheelbase * authority * bend_gain)
     axis_ff      = LiveParams.axis_for_wheel_angle(target_wheel, v_ego)
     axis_trim    = leaky_integrator(LPF(target_wheel - actual_wheel))
     axis         = clip(axis_ff + axis_trim + axis_bias, ±steer_max)
@@ -13,7 +15,9 @@ controller just follows it. No explicit lane-keep — if the truck hugs
 a wall, the fix is upstream (calibration / camera mount / model input
 quality), not a band-aid in this controller. `steer_authority` is a
 flat multiplier on the commanded curvature; openpilot doesn't have
-this knob.
+this knob. Bends get their own gain, learned from the lane offset
+through them (learners/curvegain.py), because a flat one that holds a
+bend also multiplies every correction on a straight.
 
 `LiveParams` learns the inverse rack mapping `axis = a*wheel +
 b*wheel*v² + c` from telemetry (with a speed-stiffness term so the
@@ -63,6 +67,9 @@ import numpy as np
 from simsteer.core.finite import require_finite
 
 from simsteer.core.constants import T_IDXS
+from simsteer.core.learners.curvegain import (
+    GAIN_MAX, GAIN_MIN, curvature_ahead, curve_weight,
+)
 from simsteer.core.learners.liveparams import LiveParams
 from simsteer.paths import load_with_fallback, state_path
 from simsteer.state import snapshot_exists, atomic_save_json, dataclass_values, read_json_object, state_warning
@@ -133,6 +140,19 @@ class ControllerConfig:
     # Apply the cap only to real curves (1/m), preserving straight-road
     # heading recovery when yaw-rate predictions are zero or near zero.
     curvature_anticipation_cap_min_curvature: float = 0.0015
+
+    # Extra curvature in bends only, learned from where the truck sits in
+    # its lane through them (simsteer/core/learners/curvegain.py). Fades
+    # in with the plan's upcoming curvature, so straights keep gain 1.
+    # Turn the switch off to drive with Authority alone.
+    # Lateral acceleration (m/s^2) the curvature request may wander
+    # before the command follows. Keeps plan jitter out of the wheel on
+    # straights at the cost of holding the lane centre that much more
+    # loosely (a few centimetres). 0 follows every change.
+    steer_deadband_mps2: float = 0.03
+
+    auto_curve_gain: bool = True
+    learned_curve_gain: float = 1.0
 
     # Tire-slip compensation, separate from the measured steering rack.
     # Starts neutral; only sustained wheel/yaw telemetry can teach it.
@@ -320,6 +340,7 @@ class ControllerConfig:
                         and cfg.feedback_min_speed > 0
                         and cfg.wheel_trim_max_curvature > 0
                         and cfg.curvature_anticipation_cap_min_curvature > 0
+                        and GAIN_MIN <= cfg.learned_curve_gain <= GAIN_MAX
                         and 1.0 <= cfg.speed_scale_max <= 1.4):
                     raise ValueError("invalid controller limits")
             except (OSError, ValueError, TypeError, OverflowError):
@@ -340,6 +361,16 @@ class ControllerConfig:
         atomic_save_json(path, asdict(self))
 
 
+# Share of the understeer speed ramp below which the gradient is held.
+UNDERSTEER_LEARN_MIN_WEIGHT = 0.3
+# Seconds for the command to close in on a request held inside the
+# steering deadband.
+DEADBAND_CREEP_S = 1.0
+
+# Seconds for the curve gain to fade in or out as a bend comes and goes.
+CURVE_GAIN_FADE_S = 0.3
+
+
 def effective_anticipation(cfg: "ControllerConfig") -> float:
     """Hand-set anticipation plus the learned offset while learning is on."""
     return cfg.curvature_anticipation_s + (cfg.learned_anticipation_s if cfg.auto_anticipation else 0.0)
@@ -356,6 +387,10 @@ class LateralController:
         self.last_ff = 0.0
         self.last_in_lane_change = False
         self.last_authority = 1.0
+        # Share of the learned curve gain in use: 0 straight, 1 in a bend.
+        self.curve_weight = 0.0
+        self.last_curve_gain = 1.0
+        self.last_settled_k = 0.0
         # Previous-frame desired curvature (pre-authority, pre-scale).
         # Comma's rate-limit clamps THIS frame's request to a small
         # delta from this value — that's what stops a sudden plan jump
@@ -391,6 +426,9 @@ class LateralController:
         self.last_ff = 0.0
         self.last_in_lane_change = False
         self.last_authority = 1.0
+        self.curve_weight = 0.0
+        self.last_curve_gain = 1.0
+        self.last_settled_k = 0.0
         self.last_desired_k_raw = 0.0
         self.axis_trim_state = 0.0
         self.lpf_wheel_error = 0.0
@@ -410,6 +448,19 @@ class LateralController:
         if self.live_params.clock() - self.live_params.last_intervened_ts < 1.0:
             return "user"
         return ""
+
+    def _settle(self, k: float, speed: float, dt: float) -> float:
+        """Follow `k`, but ignore reversals smaller than the deadband.
+
+        The output moves at once when the request leaves a band around
+        it, like play in a linkage, and otherwise only creeps toward it:
+        plan jitter on a straight stops reaching the wheel, a real
+        steering move passes without lag, and a held request is still
+        met in full."""
+        band = max(0., self.cfg.steer_deadband_mps2) / max(speed, 1.) ** 2
+        crept = self.last_settled_k - math.expm1(-dt / DEADBAND_CREEP_S) * (k - self.last_settled_k)
+        self.last_settled_k = max(k - band, min(k + band, crept))
+        return self.last_settled_k
 
     def _understeer_factors(self, speed: float) -> tuple[float, float]:
         cfg = self.cfg
@@ -467,6 +518,9 @@ class LateralController:
             steady &= (mean >= cfg.understeer_min_curvature
                        and float(np.ptp(values)) <= cfg.understeer_steady_fraction * mean)
         steady &= float(np.ptp(history[:, 4])) <= cfg.understeer_steady_fraction * speed
+        # Low in the speed ramp the division below turns a small ratio
+        # error into a gradient that over-steers every faster bend.
+        steady &= weight >= UNDERSTEER_LEARN_MIN_WEIGHT
         self.last_understeer_frozen_reason = "transient"
         if steady:
             # Solve wheel_k / measured_k = 1 + weight * gradient * v².
@@ -512,6 +566,9 @@ class LateralController:
             self.last_ff = 0.0
             self.last_in_lane_change = False
             self.last_authority = 0.0
+            self.curve_weight = 0.0
+            self.last_curve_gain = 1.0
+            self.last_settled_k = 0.0
             self._curve_history.clear()
             self.last_trim_frozen_reason = "slow"
             self.last_understeer_frozen_reason = "slow"
@@ -538,7 +595,7 @@ class LateralController:
         )
         self.last_lookahead_s = max(.001, cfg.lookahead_s + effective_anticipation(cfg))
         self.last_desired_k_raw = k_raw
-        k_total = k_raw
+        k_total = self._settle(k_raw, v_ego, dt)
 
         # Detect lane-change state for trim and calibration gating. Reads
         # the model's own desire_state plus the user-command flag —
@@ -556,6 +613,14 @@ class LateralController:
         authority = cfg.steer_authority
         k_total *= authority
 
+        # Bends get the learned curve gain on top; a straight does not,
+        # so what it takes to hold a bend never stirs the straights.
+        weight = curve_weight(curvature_ahead(decoded.plan, v_ego))
+        self.curve_weight += -math.expm1(-dt / CURVE_GAIN_FADE_S) * (weight - self.curve_weight)
+        self.last_curve_gain = 1.0 + (
+            (cfg.learned_curve_gain - 1.0) * self.curve_weight if cfg.auto_curve_gain else 0.0)
+        k_total *= self.last_curve_gain
+
         self.last_curvature = k_total
         self.last_authority = authority
 
@@ -564,12 +629,16 @@ class LateralController:
         _, previous_ff = self._understeer_factors(v_ego)
         if not cfg.understeer_enabled or actual_wheel_angle is None or actual_yaw_rate is None:
             previous_ff = 1.0
+        # Tire slip is compensated in bends only, like the curve gain:
+        # at speed it would otherwise be a flat gain on every correction.
+        previous_ff = 1.0 + (previous_ff - 1.0) * self.curve_weight
         predicted_wheel = wheel_sign * math.atan(k_total * previous_ff * cfg.wheelbase_m)
         nominal_axis = self.live_params.axis_for_wheel_angle(predicted_wheel, v_ego=v_ego)
         freeze_reason = self._feedback_freeze_reason(
             v_ego, nominal_axis + self.axis_trim_state + cfg.axis_bias)
         ff = self._understeer(k_total, v_ego, actual_wheel_angle,
                              actual_yaw_rate, dt, freeze_reason)
+        ff = 1.0 + (ff - 1.0) * self.curve_weight
         target_wheel = wheel_sign * math.atan(k_total * ff * cfg.wheelbase_m)
         self.last_target_wheel = target_wheel
 

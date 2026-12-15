@@ -37,7 +37,7 @@ def test_new_columns_and_original_values(monkeypatch, tmp_path):
     row = state.rows[0]
     assert {"desire_state", "lane_line_probs", "road_edge_probs", "plan_speed_mps",
             "pose_speed_mps", "lane_offset_m", "plan_curvature", "raw_k",
-            "steer_authority", "understeer_ff", "speed_scale",
+            "settled_k", "steer_authority", "understeer_ff", "curve_gain", "speed_scale",
             "feedforward_axis", "trim_axis", "probe_axis",
             "final_axis", "executor_axis", "draw_ms", "timing_stats"} <= row.keys()
     assert row["desire_state"] == [0.] * 8
@@ -53,7 +53,10 @@ def test_new_columns_and_original_values(monkeypatch, tmp_path):
     assert row["t"] == .05 and row["frame"] == 1
     assert row["v_ego"] == 22. and row["telemetry"] == "ok"
     assert row["output_fault"] is None and row["engaged"]
-    assert row["curvature"] == round(row["raw_k"] * row["steer_authority"], 7)
+    assert row["curve_gain"] == 1.
+    assert row["curvature"] == round(row["settled_k"] * row["steer_authority"], 7)
+    # The deadband holds the command within 0.03 m/s^2 of the request.
+    assert abs(row["settled_k"] - row["raw_k"]) <= .03 / 22. ** 2 + 1e-12
     assert row["steer_axis"] == round(row["final_axis"], 6)
     assert row["camera_sample"] is None
 

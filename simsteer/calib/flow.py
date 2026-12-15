@@ -62,13 +62,17 @@ FULL_CHECK_LOG_INTERVAL_S = 1.0
 
 
 # Controller fields that may change after a passed Check without revoking
-# it: the longitudinal speed-scale ceiling, and the learned turn-in offset
+# it: the longitudinal speed-scale ceiling, the learned turn-in offset
 # with its switch (core/learners/anticipation.py), bounded to the hand-set
-# anticipation knob's range. The hand-set knob itself stays certified.
-# Ignored on both sides, so certificates saved before these fields existed
-# still match.
+# anticipation knob's range, and the learned curve gain with its switch
+# (core/learners/curvegain.py), bounded too. The hand-set knobs stay
+# certified. The steering deadband is here because it has no knob and a
+# new certified field would revoke every Check passed before it existed.
+# Ignored on both sides, so certificates saved before these fields
+# existed still match.
 CHECK_EXEMPT_CONTROLLER_KEYS = frozenset(
-    {"speed_scale_max", "auto_anticipation", "learned_anticipation_s"})
+    {"speed_scale_max", "auto_anticipation", "learned_anticipation_s",
+     "auto_curve_gain", "learned_curve_gain", "steer_deadband_mps2"})
 
 
 def contexts_match(saved: dict | None, current: dict) -> bool:

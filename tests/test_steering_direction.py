@@ -91,8 +91,9 @@ def test_manual_calibration_corrects_actual_output_and_persists(model_sign, axis
         assert not lp.trusted()  # Wrong trusted gain was cleared, not cosmetically flipped.
     assert flow.calib.lateral_sign == -1  # Projection remains unchanged.
 
-    controller = LateralController(ControllerConfig(wheelbase_m=2.65,
-                                                   wheel_trim_enabled=False), lp)
+    # No deadband: the held command must equal the request exactly.
+    controller = LateralController(ControllerConfig(wheelbase_m=2.65, wheel_trim_enabled=False,
+                                                   steer_deadband_mps2=0.), lp)
     for bend in (-0.004, 0.004):
         controller.reset()
         for _ in range(30):
