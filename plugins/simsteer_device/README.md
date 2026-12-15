@@ -1,0 +1,61 @@
+# SimSteer device plugin (prototype)
+
+Keeps the cab view on screen while SimSteer drives on the windscreen
+device's camera. Not wired into SimSteer yet; the bumper-camera route
+(`simsteer/games/ets2_device.py`) stays the default.
+
+## How it works
+
+It is an ordinary SCS SDK plugin: the game loads it from
+`bin/win_x64/plugins`, the same way as the telemetry plugin. No injector.
+
+1. It registers a *semantical* input device with the SDK's input API and
+   presses `cam1` (cab) or `cam6` (device) through it. A stock
+   `controls.sii` already listens to `semantical.cam1` and `semantical.cam6`,
+   so nothing in the profile changes.
+2. It patches `IDXGISwapChain::Present`. One frame in every `period` is
+   built with the device camera; that frame is copied to shared memory
+   (`Local\SimSteerDeviceFrame`) and not shown. All other frames are cab
+   frames and are shown as usual.
+3. `Local\SimSteerDeviceCtl` is the control block: `mode` 0 off, 1 hold
+   the device camera (the screen shows it), 2 interleave.
+
+A camera request made at the end of one frame is visible two presents
+later (`phase = 2`); the SDK calls the input callback twice per shown
+frame, so the schedule is driven from `Present`, not from the callback.
+
+## Measured on the test VM (ETS2 1.62.4.2, RTX 4060, 1280x720, parked)
+
+| | frames shown /s | device frames /s |
+|---|---:|---:|
+| plugin off | 60 (vsync) | - |
+| interleave, period 3 | 59 | 30 |
+
+Two minutes parked without a fault. Screenshots of the screen show the
+cab every time while the exported frame shows the device view.
+
+## Not known yet
+
+- How it looks and sounds while driving: temporal effects and the audio
+  listener may notice the camera changing for single frames.
+- The frame copy blocks the game for 2 to 12 ms; it should read back a
+  frame late instead.
+- Driving quality on the exported frames, and frame rate while driving.
+- Only `Present` is patched, not `Present1`.
+
+## Risks
+
+- No anti-cheat in ETS2 single player or Convoy. TruckersMP restricts
+  plugins and will likely refuse this one.
+- A game update can change the two-present delay; the plugin should
+  measure it instead of assuming it.
+- Other overlays also patch `Present` (Steam, RTSS). The hook chains to
+  whatever was there, but the order is not tested.
+
+## Build
+
+MSVC: `cl /O2 /MT /EHs-c- /GR- /I <scs_sdk>/include /LD simsteer_device.cpp
+/link /DEF:simsteer_device.def d3d11.lib dxgi.lib user32.lib`
+
+`devctl.py set <mode> <period> <phase> <show_all>`, `stats`, `fps <s>`,
+`grab <png>` (run in the game's desktop session).
