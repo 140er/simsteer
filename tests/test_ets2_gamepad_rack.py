@@ -2,8 +2,8 @@
 
 `tests/fixtures/ets2_gamepad_rack.json` is 50 s of a recorded drive (ETS2
 1.62, ViGEm gamepad, wheel-style absolute steering, zero deadzone): speed,
-wheel angle and the game's steering input at 20 Hz. Over that and ten
-more drives from 5 to 25 m/s the input was 1.43 times the wheel angle at
+wheel angle and the game's steering input at 20 Hz. Over that and
+more drives (nine in all) from 5 to 25 m/s the input was 1.43 times the wheel angle at
 every speed, in the same frame.
 
 The profile used to seed [3.5, 0.0015, 0]. Until the guided fit ran the
@@ -59,7 +59,7 @@ def test_the_seed_is_right_before_any_fit():
 
 def test_a_fit_at_one_speed_holds_at_another():
     """Regression: the fit kept the seed's speed term, so a fit made at
-    town speed asked 40% too much axis on the motorway."""
+    14 m/s asked 30% too much axis at 22 m/s."""
     lp = gamepad_params()
     lp.set_axis_sign(1)
     lp.begin_steering_fit()
