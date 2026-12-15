@@ -29,9 +29,11 @@ process_names = ["MyGame.exe"]
 telemetry = { kind = "none" }
 '''
 
-# `_INITIAL_SEEDS` in liveparams.py before profiles replaced it. The wheel
-# seed was a placeholder until a live vJoy drive measured 1.41 axis/rad.
-OLD_ETS2_SEEDS = {"gamepad": (3.5, 0.0015, 0.0), "wheel": (1.41, 0.0, 0.0)}
+# `_INITIAL_SEEDS` in liveparams.py before profiles replaced it. Both
+# seeds were placeholders until live drives measured the racks: 1.41
+# axis/rad for the vJoy wheel and 1.43 for the gamepad, neither with a
+# speed term.
+OLD_ETS2_SEEDS = {"gamepad": (1.43, 0.0, 0.0), "wheel": (1.41, 0.0, 0.0)}
 
 
 def _write(folder: Path, name: str, text: str) -> Path:
