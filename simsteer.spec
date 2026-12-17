@@ -49,6 +49,7 @@ datas = [
     ('models/driving_vision.onnx',  'models'),
     ('models/driving_policy.onnx',  'models'),
     ('assets/.keep',                'assets'),
+    ('assets/*.wav',                'assets'),
     ('prereqs/.keep',               'prereqs'),
     # Driver install/uninstall helpers shipped at the bundle root so an
     # end user can set up ViGEm/vJoy WITHOUT the source repo. The .bat
