@@ -1,0 +1,13 @@
+{"frame": 0, "t": 0.0, "v_ego": 20.0, "actual_speed_mps": 20.0, "engaged": false, "telemetry": "ok", "output_fault": null, "model_fresh": true, "lane_line_probs": [0.9, 0.9, 0.9, 0.9], "lane_offset_m": 0.2}
+{"frame": 1, "t": 1.0, "v_ego": 20.0, "actual_speed_mps": 20.0, "engaged": false, "telemetry": "ok", "output_fault": null, "model_fresh": true, "lane_line_probs": [0.9, 0.9, 0.9, 0.9], "lane_offset_m": 0.2}
+{"frame": 2, "t": 2.0, "v_ego": 20.0, "actual_speed_mps": 20.0, "engaged": true, "telemetry": "ok", "output_fault": null, "model_fresh": true, "lane_line_probs": [0.9, 0.9, 0.9, 0.9], "lane_offset_m": 0.2}
+{"frame": 3, "t": 3.0, "v_ego": 20.0, "actual_speed_mps": 20.0, "engaged": true, "telemetry": "ok", "output_fault": null, "model_fresh": true, "lane_line_probs": [0.9, 0.9, 0.9, 0.9], "lane_offset_m": 0.2}
+{}
+{"frame": 4, "t": 4.0, "v_ego": 20.0, "actual_speed_mps": 20.0, "engaged": true, "telemetry": "ok", "output_fault": null, "model_fresh": true, "lane_line_probs": [0.9, 0.9, 0.9, 0.9], "lane_offset_m": 0.2}
+{"frame": 5, "t": 5.0, "v_ego": 20.0, "actual_speed_mps": null, "engaged": true, "telemetry": "ok", "output_fault": null, "model_fresh": true, "lane_line_probs": [0.9, 0.9, 0.9, 0.9], "lane_offset_m": 0.2}
+{"frame": 6, "t": 6.0, "v_ego": 20.0, "actual_speed_mps": 20.0, "engaged": true, "telemetry": "ok", "output_fault": null, "model_fresh": true, "lane_line_probs": [0.9, 0.9, 0.9, 0.9], "lane_offset_m": 0.2}
+{"frame": 7, "t": 7.0, "v_ego": 20.0, "actual_speed_mps": 20.0, "engaged": false, "telemetry": "ok", "output_fault": null, "model_fresh": true, "lane_line_probs": [0.9, 0.9, 0.9, 0.9], "lane_offset_m": 0.2}
+{"frame": 8, "t": 8.0, "v_ego": 20.0, "actual_speed_mps": 20.0, "engaged": true, "telemetry": "ok", "output_fault": null, "model_fresh": true, "lane_line_probs": [0.9, 0.9, 0.9, 0.9], "lane_offset_m": 0.2}
+{"frame": 9, "t": 9.0, "v_ego": 20.0, "actual_speed_mps": 20.0, "engaged": true, "telemetry": "ok", "output_fault": null, "model_fresh": true, "lane_line_probs": [0.9, 0.9, 0.9, 0.9], "lane_offset_m": 0.2}
+{"frame": 10, "t": 10.0, "v_ego": 20.0, "actual_speed_mps": 20.0, "engaged": true, "telemetry": "ok", "output_fault": null, "model_fresh": true, "lane_line_probs": [0.9, 0.9, 0.9, 0.9], "lane_offset_m": 1.8}
+{"frame": 11, "t": 11.0, "v_ego": 20.0, "actual_speed_mps": 20.0, "engaged": false, "telemetry": "ok", "output_fault": "Low frame rate", "model_fresh": true, "lane_line_probs": [0.9, 0.9, 0.9, 0.9], "lane_offset_m": 0.2}
