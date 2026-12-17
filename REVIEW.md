@@ -14,6 +14,7 @@ What `scripts/check.sh` enforces is not reviewed here. Review what it cannot see
 - Persistent user state (`simsteer/paths.py`, `settings.py`, `core/learners/`, wizard flags): never delete or overwrite a user's file without an explicit reset (`R`), and keep the cold-start seeding.
 - Online learners close a loop only on a signal independent of what they tune (four earlier auto-tuners ran away; see `docs/TUNING.md`). Camera FOV stays static and manual.
 - Model pins (`tools/fetch_model.py`, `simsteer/core/constants.py`, `simsteer/core/model.py`): the openpilot commit, SHA256 pins and slice constants change together with a passing `check_contract`; downloads stay HTTPS and hash-verified.
+- Driving capabilities (steering, lateral or longitudinal control, lane change, overtake, roundabouts, exits, junctions, desires, set speed): the PR attaches or links a recorded MP4 of SimSteer engaged and driving that scenario on the pushed head, with head SHA, scenario and clip length in the PR body. No video, or a clip from an older head, a replay or a plot, means no merge. Record it on the Windows host, not in the Linux verify run.
 - A bug fix needs a regression test that fails on the base and passes on the head; tests never retry.
 
 ## Nit
