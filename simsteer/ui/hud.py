@@ -22,6 +22,8 @@ from typing import Literal
 import cv2
 import numpy as np
 
+from simsteer.ui.overlay import blend_region
+
 
 Color = tuple[int, int, int]    # BGR
 
@@ -181,18 +183,18 @@ class HudRenderer:
                             w: int, h: int, color: Color,
                             alpha: float = 0.78) -> None:
         """Filled rounded rect with alpha. Cheap radius approximation."""
-        # Build a same-shape overlay, paint, then alpha-blend.
-        overlay = img.copy()
         radius = 8
-        cv2.rectangle(overlay, (x + radius, y), (x + w - radius, y + h),
-                      color, -1, cv2.LINE_AA)
-        cv2.rectangle(overlay, (x, y + radius), (x + w, y + h - radius),
-                      color, -1, cv2.LINE_AA)
-        for cx, cy in [(x + radius, y + radius), (x + w - radius, y + radius),
-                        (x + radius, y + h - radius),
-                        (x + w - radius, y + h - radius)]:
-            cv2.circle(overlay, (cx, cy), radius, color, -1, cv2.LINE_AA)
-        cv2.addWeighted(overlay, alpha, img, 1 - alpha, 0, dst=img)
+        # Paint in place, then alpha-blend with the saved pixels. Only the
+        # panel's own region is copied and blended, not the whole frame.
+        with blend_region(img, x, y, x + w, y + h, alpha):
+            cv2.rectangle(img, (x + radius, y), (x + w - radius, y + h),
+                          color, -1, cv2.LINE_AA)
+            cv2.rectangle(img, (x, y + radius), (x + w, y + h - radius),
+                          color, -1, cv2.LINE_AA)
+            for cx, cy in [(x + radius, y + radius), (x + w - radius, y + radius),
+                            (x + radius, y + h - radius),
+                            (x + w - radius, y + h - radius)]:
+                cv2.circle(img, (cx, cy), radius, color, -1, cv2.LINE_AA)
 
     def _text_size(self, text: str, font_scale: float, thickness: int) -> tuple[int, int]:
         (tw, th), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX,
