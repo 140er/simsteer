@@ -26,6 +26,8 @@ _MAX_BYTES = 3840 * 2160 * 4
 _RGBA_FORMATS = (27, 28, 29)
 MODE_OFF, MODE_HOLD, MODE_INTERLEAVE = 0, 1, 2
 
+CAMERA_DELAY = 2
+
 
 class DeviceFrames:
     """Paced like `Capture`: one `grab()` per 20 Hz tick, the newest frame
@@ -59,8 +61,11 @@ class DeviceFrames:
             self._ctl = None
             raise RuntimeError("SimSteer device plugin is not loaded in the game")
         self._frames = mmap.mmap(-1, _HEADER.size + _MAX_BYTES, FRAME_NAME)
-        # mode, period, phase (-1: let the plugin measure it), show_all
-        struct.pack_into("<4i", self._ctl, 4, MODE_INTERLEAVE, self.period, -1, 0)
+        # mode, period, phase, show_all. The phase is the camera's delay in
+        # presents: 2 as measured on ETS2 1.62. The plugin can measure it
+        # (-1), but a measurement that comes out wrong puts the device's
+        # picture on the screen and the cab in the frames, so it is pinned.
+        struct.pack_into("<4i", self._ctl, 4, MODE_INTERLEAVE, self.period, CAMERA_DELAY, 0)
         self._next_due = time.monotonic()
 
     def stop(self) -> None:
