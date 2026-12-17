@@ -54,6 +54,8 @@ HOOK_WARNING = ("The game renders extra frames for the device camera: about a th
                 "more at 60 FPS (80 rendered to show 60). On a PC that cannot render "
                 "those, the frame rate you see drops.")
 RETUNE_S = 2.0
+# A frame is late, and the last one goes out again, this many ticks after the last.
+LATE_TICKS = 1.5
 
 
 def period_for(shown_fps: float, target_fps: float) -> int:
@@ -72,7 +74,7 @@ class DeviceFrames:
     device frames a second and 20 ticks, consecutive frames are 33 and 67 ms
     apart in turn, and the model reads that as a speed that jumps.
 
-    A frame that does not come within a tick and a half is a gap: the last
+    A frame that does not come within a tick and a half of the last one is a gap: the last
     frame goes out again, and after `unchanged_ticks` of those, None, like
     `Capture` does for a picture that stopped."""
 
@@ -93,7 +95,7 @@ class DeviceFrames:
         self._qpc = self._last_qpc = 0
         self._last = None
         self._unchanged = 0
-        self._tuned_at = 0.0
+        self._tuned_at = self._returned_at = 0.0
         self._tuned_presents = 0
 
     def __enter__(self) -> "DeviceFrames":
@@ -160,12 +162,15 @@ class DeviceFrames:
 
     def grab(self) -> np.ndarray | None:
         assert self._frames is not None, "call start() first"
-        deadline = time.monotonic() + 1.5 * self.tick_s
+        # Measured from the last return, so a late frame costs the loop no
+        # more than a late tick of `Capture` does.
+        deadline = max(self._returned_at + LATE_TICKS * self.tick_s, time.monotonic())
         frame = self._read()
         while frame is None and time.monotonic() < deadline:
             time.sleep(0.001)
             frame = self._read()
-        self._retune(time.monotonic())
+        self._returned_at = time.monotonic()
+        self._retune(self._returned_at)
         if frame is None:
             self._unchanged += 1
             self.frame_age_ms = self.frame_gap_ms = None
