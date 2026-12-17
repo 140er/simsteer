@@ -28,12 +28,22 @@ MODE_OFF, MODE_HOLD, MODE_INTERLEAVE = 0, 1, 2
 
 
 class DeviceFrames:
-    def __init__(self, period: int = 3, wait_s: float = 0.1) -> None:
+    """Paced like `Capture`: one `grab()` per 20 Hz tick, the newest frame
+    each time, and a frame that has not changed for `unchanged_ticks` ticks
+    counts as no capture. Device frames arrive unevenly (one game frame in
+    every few), so asking for a new one on every call would stop the output
+    at each hitch."""
+
+    def __init__(self, period: int = 3, target_fps: int = 20, unchanged_ticks: int = 5) -> None:
         self.period = period
-        self.wait_s = wait_s
+        self.tick_s = 1.0 / target_fps
+        self.unchanged_ticks = unchanged_ticks
         self.done = False
         self._ctl = self._frames = None
         self._seq = 0
+        self._last = None
+        self._unchanged = 0
+        self._next_due = 0.0
 
     def __enter__(self) -> "DeviceFrames":
         self.start()
@@ -51,6 +61,7 @@ class DeviceFrames:
         self._frames = mmap.mmap(-1, _HEADER.size + _MAX_BYTES, FRAME_NAME)
         # mode, period, phase (-1: let the plugin measure it), show_all
         struct.pack_into("<4i", self._ctl, 4, MODE_INTERLEAVE, self.period, -1, 0)
+        self._next_due = time.monotonic()
 
     def stop(self) -> None:
         if self._ctl is not None:
@@ -61,12 +72,13 @@ class DeviceFrames:
             self._frames.close()
             self._frames = None
 
-    def grab(self) -> np.ndarray | None:
-        assert self._frames is not None, "call start() first"
-        deadline = time.monotonic() + self.wait_s
-        while True:
+    def _read(self) -> np.ndarray | None:
+        """The newest complete frame if it is one not returned before."""
+        for _ in range(3):
             _, width, height, stride, seq, fmt, _ = _HEADER.unpack_from(self._frames, 0)
-            if seq != self._seq and not seq & 1 and width > 0 and height > 0:
+            if seq == self._seq or width <= 0 or height <= 0:
+                return None
+            if not seq & 1:
                 data = self._frames[_HEADER.size:_HEADER.size + stride * height]
                 # The plugin makes `seq` odd while it writes; a change means a torn read.
                 if struct.unpack_from("<i", self._frames, 16)[0] == seq:
@@ -74,6 +86,20 @@ class DeviceFrames:
                     frame = np.frombuffer(data, np.uint8).reshape(height, stride // 4, 4)
                     order = [2, 1, 0] if fmt in _RGBA_FORMATS else [0, 1, 2]
                     return np.ascontiguousarray(frame[:, :width, order])
-            if time.monotonic() >= deadline:
-                return None
-            time.sleep(0.002)
+            time.sleep(0.001)
+        return None
+
+    def grab(self) -> np.ndarray | None:
+        assert self._frames is not None, "call start() first"
+        now = time.monotonic()
+        if now < self._next_due:
+            time.sleep(self._next_due - now)
+        self._next_due = max(self._next_due + self.tick_s, time.monotonic() - self.tick_s)
+        frame = self._read()
+        if frame is not None:
+            self._last, self._unchanged = frame, 0
+        else:
+            self._unchanged += 1
+        if self._last is None or self._unchanged >= self.unchanged_ticks:
+            return None
+        return self._last
