@@ -26,3 +26,13 @@ def test_help_warns_about_frame_rate():
 def test_period_gives_the_model_rate(shown, period, device_fps):
     assert period_for(shown, 20) == period
     assert shown / (period - 1) == pytest.approx(device_fps, abs=0.05)
+
+
+def test_calibration_from_another_picture_is_called_out():
+    from simsteer.core.calibration import Calibration
+    from simsteer.runtime.loop import calibration_mismatch
+
+    calib = Calibration(image_w=1280, image_h=708)
+    assert calibration_mismatch(calib, (708, 1280, 3)) is None
+    message = calibration_mismatch(calib, (720, 1280, 3))
+    assert "1280x708" in message and "1280x720" in message and "recalibrate" in message

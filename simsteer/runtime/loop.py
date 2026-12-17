@@ -160,6 +160,19 @@ def _setup_window_or_exit(w: int, h: int) -> None:
             f"Run with --headless or install opencv-python. ({e.err})") from None
 
 
+def calibration_mismatch(calib: Calibration, frame_shape: tuple[int, ...]) -> str | None:
+    """Why a saved camera calibration does not fit the device camera's frames.
+
+    The screen capture of a windowed game can be a different picture from
+    the frame the game built (a title bar cuts rows off), and pitch and
+    FOV measured on one are wrong on the other."""
+    h, w = frame_shape[:2]
+    if (calib.image_w, calib.image_h) == (w, h):
+        return None
+    return (f"Camera calibration was made on a {calib.image_w}x{calib.image_h} picture, the "
+            f"device camera gives {w}x{h}: recalibrate (r) with the hook on")
+
+
 def _ms(value: float | None) -> float | None:
     return None if value is None else round(value, 3)
 
@@ -458,6 +471,11 @@ def run(settings: Settings, game: GameProfile | str, *,
                 if steering_output is not None:
                     current_fault = steering_output.take_fault() or current_fault
                 if fresh_frame:
+                    if device_hook and n_frames == 0:
+                        mismatch = calibration_mismatch(calib, frame.shape)
+                        if mismatch:
+                            print(mismatch)
+                            set_banner(mismatch, COL_ACCENT_RED, 20.0)
                     last_frame = frame
                     calib.update_for_frame(frame.shape)
                     n_frames += 1

@@ -183,6 +183,17 @@ It is **off by default** and only on while you pass the flag.
 > fewer too. Leave it off on lower-end hardware, or when the game does not
 > hold your monitor's rate with room to spare.
 
+Calibrate the camera with the hook on. The frames the game builds are not
+always the picture a screen capture gets: a windowed game loses rows to
+its title bar, and a calibration made on one is off on the other (12 rows
+were worth 0.2 degrees of pitch and wider lanes in our test). SimSteer
+warns at start when the saved calibration was made on another picture size.
+
+Two more costs, both measured: the cab view moves in uneven steps (the
+hidden frame takes its share of game time, so every third shown frame
+jumps twice as far), and the device frames reach SimSteer about one game
+frame later than a screen capture would.
+
 It works on DirectX 11 only, and it changes the game's `Present` call from
 inside the process. SimSteer prints the warning at start and shows it in
 the overlay for ten seconds.
