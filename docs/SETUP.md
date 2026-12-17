@@ -166,6 +166,27 @@ Forza and AC need no plugin (see per-game setup below).
 
 ---
 
+### Device camera hook (experimental)
+
+SimSteer drives on what the screen shows, so while it drives on the
+windscreen device's camera the screen shows that camera and not the cab.
+`--device-camera-hook` keeps the cab on screen: the SimSteer device plugin
+(`plugins/simsteer_device`, in the game's `bin\win_x64\plugins`) builds
+extra frames with the device's camera, keeps them off the screen and hands
+them to SimSteer.
+
+It is **off by default** and only on while you pass the flag.
+
+> **Warning: it costs frame rate.** The game renders one extra frame for
+> every three it shows: 80 frames a second to show 60. A PC that cannot
+> render those extra frames shows fewer frames instead, and SimSteer gets
+> fewer too. Leave it off on lower-end hardware, or when the game does not
+> hold your monitor's rate with room to spare.
+
+It works on DirectX 11 only, and it changes the game's `Present` call from
+inside the process. SimSteer prints the warning at start and shows it in
+the overlay for ten seconds.
+
 ## 5. Per-game setup
 
 Only do the game(s) you'll actually drive.
@@ -370,6 +391,7 @@ same as for the exe.
 | `--device {gamepad,wheel}` | gamepad | Output device. gamepad = ViGEm Xbox 360; wheel = vJoy. |
 | `--vjoy-device N` | 1 | vJoy device index when `--device wheel`. |
 | `--ffb-cap PERCENT` | off | With `--device wheel`: pass the game's force feedback to your real wheel while engaged, device gain capped at PERCENT (1 to 15). See [Force feedback pass-through](#force-feedback-pass-through). |
+| `--device-camera-hook` | off | **ETS2, experimental.** Keep the cab view on screen and drive on the windscreen device's camera. Costs FPS. See [Device camera hook](#device-camera-hook-experimental). |
 | `--max-width N` | 1600 | Cap overlay window width (px). |
 | `--no-gamepad` | off | Run overlay + model but open no virtual device. Skips ViGEm/vJoy preflight. Dry-run. |
 | `--no-tuner` | off | Don't open the tuner window. (You lose the Setup tab too.) |

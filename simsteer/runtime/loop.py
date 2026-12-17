@@ -160,6 +160,10 @@ def _setup_window_or_exit(w: int, h: int) -> None:
             f"Run with --headless or install opencv-python. ({e.err})") from None
 
 
+def _ms(value: float | None) -> float | None:
+    return None if value is None else round(value, 3)
+
+
 @with_background_saves
 def run(settings: Settings, game: GameProfile | str, *,
         source=None,
@@ -171,7 +175,8 @@ def run(settings: Settings, game: GameProfile | str, *,
         max_frames: int | None = None,
         log_path: str | None = None,
         log_timing: bool = False,
-        ffb_cap: float | None = None) -> int:
+        ffb_cap: float | None = None,
+        device_hook: bool = False) -> int:
     """Run the driving loop for one pinned game until the user quits (q),
     the source runs out, or `max_frames` frames are done.
 
@@ -190,10 +195,11 @@ def run(settings: Settings, game: GameProfile | str, *,
     game_id = profile.id
     import_legacy_state()
     state_root = data_dir()
-    if source is None and os.environ.get("SIMSTEER_DEVICE_FRAMES"):
-        # Prototype: frames from the device plugin, the cab stays on screen.
-        from simsteer.runtime.device_frames import DeviceFrames
-        source = DeviceFrames(period=int(os.environ["SIMSTEER_DEVICE_FRAMES"]))
+    if source is None and device_hook:
+        # Off unless asked for: the cab stays on screen, at a price.
+        from simsteer.runtime.device_frames import HOOK_WARNING, DeviceFrames
+        print(f"Device camera hook ON. {HOOK_WARNING}")
+        source = DeviceFrames()
     if source is None:
         source = Capture(CaptureConfig(target_fps=20,
                                        window_processes=tuple(profile.process_names)))
@@ -351,6 +357,10 @@ def run(settings: Settings, game: GameProfile | str, *,
         banner_text = text
         banner_color = color
         banner_until = clock.now() + secs
+
+    if device_hook:
+        set_banner("Device camera hook on: the game renders about a third more frames",
+                   COL_ACCENT_RED, 10.0)
 
     def hk(hk_id: str) -> bool:
         return _hk_enabled(hk_id, settings)
@@ -936,6 +946,10 @@ def run(settings: Settings, game: GameProfile | str, *,
                             model_ms=round((t_ctrl - t_model + fov_vision_s) * 1e3, 3),
                             ctrl_ms=round((t_render - t_ctrl - fov_vision_s) * 1e3, 3),
                             frame_ms=round((t_render - t_grab) * 1e3, 3))
+                        if device_hook:
+                            # Frame age at grab and spacing to the frame before.
+                            row.update(src_age_ms=_ms(getattr(cap, "frame_age_ms", None)),
+                                       src_gap_ms=_ms(getattr(cap, "frame_gap_ms", None)))
 
                 if quit_loop:
                     diagnostics.finish(time.perf_counter(), row, log_f)

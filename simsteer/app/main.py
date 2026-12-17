@@ -60,6 +60,12 @@ def _build_parser(game_ids: list[str]) -> argparse.ArgumentParser:
                     help="with --device wheel: pass the game's force feedback "
                          "to the real wheel while engaged, device gain capped "
                          "at PERCENT (1 to 15). Off by default.")
+    ap.add_argument("--device-camera-hook", action="store_true",
+                    help="ETS2, experimental: keep the cab view on screen and "
+                         "drive on the windscreen device's camera through the "
+                         "SimSteer device plugin. Off by default. The game "
+                         "renders about a third more frames for it (80 to show "
+                         "60), so it costs FPS on a PC without that headroom.")
     ap.add_argument("--no-tuner", action="store_true",
                     help="don't open the tuner window.")
     ap.add_argument("--max-width", type=int, default=None,
@@ -223,7 +229,8 @@ def _main(args: argparse.Namespace, games: Registry, clip: Path | None) -> int:
     loop_args = dict(headless=args.headless, max_frames=args.max_frames,
                      log_path=args.log_jsonl, log_timing=args.log_timing)
     if clip is None:
-        return run(settings, game, ffb_cap=args.ffb_cap, **loop_args)
+        return run(settings, game, ffb_cap=args.ffb_cap,
+                   device_hook=args.device_camera_hook, **loop_args)
 
     from simsteer.runtime.loop import WindowKeys
     from simsteer.runtime.replay import ReplayClock, ReplaySource, ReplayTelemetry

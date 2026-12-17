@@ -1,8 +1,13 @@
 # SimSteer device plugin (prototype)
 
 Keeps the cab view on screen while SimSteer drives on the windscreen
-device's camera. Not wired into SimSteer yet; the bumper-camera route
-(`simsteer/games/ets2_device.py`) stays the default.
+device's camera. Off by default: SimSteer uses it only when started with
+`--device-camera-hook` (`simsteer/runtime/device_frames.py`). The
+bumper-camera route (`simsteer/games/ets2_device.py`) stays the default.
+
+**It costs frame rate.** The game renders one extra frame for every three
+it shows (80 a second to show 60). A PC without that headroom shows
+fewer frames instead.
 
 ## How it works
 
