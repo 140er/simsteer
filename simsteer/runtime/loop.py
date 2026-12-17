@@ -35,8 +35,9 @@ import cv2
 import numpy as np
 
 from simsteer.app import audio
+from simsteer.app.driving_style import DrivingStyle
 from simsteer.app.global_keys import (
-    GlobalKeys, KEY_END, KEY_INSERT, KEY_NUMPAD4, KEY_NUMPAD6,
+    GlobalKeys, KEY_END, KEY_HOME, KEY_INSERT, KEY_NUMPAD4, KEY_NUMPAD6,
     KEY_PAGEDOWN, KEY_PAGEUP,
 )
 from simsteer.app.hotkeys import hk_enabled as _hk_enabled
@@ -200,6 +201,10 @@ def run(settings: Settings, game: GameProfile | str, *,
     # --- Per-game state (keyed by game/device, shared with v1) ---
     calib = Calibration.load(game_id, fov_h_deg=profile.camera.fov_h_deg)
     ctrl_cfg = ControllerConfig.load(game_id, seed=profile.controller)
+    # The style's baseline is taken from the saved config before any preset
+    # is written, and nothing reads the config before the preset is applied.
+    driving_style = DrivingStyle(ctrl_cfg, settings)
+    driving_style.start()
     live_params = LiveParams(game=game_id, device_kind=settings.device,
                              seeds=profile.liveparams.seeds,
                              gates=profile.liveparams.gates,
@@ -252,7 +257,8 @@ def run(settings: Settings, game: GameProfile | str, *,
             steering_fit_for(profile), profile.capabilities.synth_wheel_angle),
         model_identity=getattr(model, "certification_identity", None),
         certification_context=lambda: {
-            "controller": certified_controller(ctrl_cfg), "device": settings.device,
+            "controller": certified_controller(driving_style.persistable()),
+            "device": settings.device,
             "device_id": settings.vjoy_device,
             "binding": getattr(pad, "binding_identity", None),
             **vehicle_context(tel),
@@ -266,7 +272,8 @@ def run(settings: Settings, game: GameProfile | str, *,
         try:
             tuner = Tuner(calib, ctrl_cfg, manual, live_params=live_params,
                   game=game_id, device=pad, settings=settings, probe=probe,
-                  live_calib=live_calib, calib_flow=flow)
+                  live_calib=live_calib, calib_flow=flow,
+                  driving_style=driving_style)
             print("tuner: slider window opened (set no_tuner to skip)")
         except Exception as e:
             print(f"tuner: failed to open ({e}) — continuing without it")
@@ -283,7 +290,7 @@ def run(settings: Settings, game: GameProfile | str, *,
     print("keys: INSERT engage (accepts a measured FOV)  BACKSPACE keep FOV  "
           "v model/capture  i input  h hud  r recalibrate  "
           "k/l turn-in later/earlier  NumPad4/6 lane L/R  "
-          "PgUp/PgDn/End nav  q quit")
+          "PgUp/PgDn/End nav  Home driving style  q quit")
 
     show_input = True
     view_mode = "model"   # default to the self-aligning model view
@@ -405,7 +412,7 @@ def run(settings: Settings, game: GameProfile | str, *,
             keys = NoKeys()
         elif keys is None:
             watched = {KEY_INSERT, KEY_NUMPAD4, KEY_NUMPAD6,
-                       KEY_PAGEUP, KEY_PAGEDOWN, KEY_END}
+                       KEY_PAGEUP, KEY_PAGEDOWN, KEY_END, KEY_HOME}
             keys = WindowKeys(GlobalKeys(watched)
                               if sys.platform == "win32" else None)
 
@@ -592,7 +599,7 @@ def run(settings: Settings, game: GameProfile | str, *,
                                 saturated=abs(ai_steer) >= 0.85 * ctrl_cfg.steer_max) and abs(
                                     ctrl_cfg.learned_curve_gain - saved_curve_gain) >= 0.01:
                             saved_curve_gain = ctrl_cfg.learned_curve_gain
-                            ctrl_cfg.save(game=game_id)
+                            driving_style.save(game=game_id)
                             print(f"curve gain {saved_curve_gain:.2f}")
                         if anticipation.update(
                                 dt=control_dt, commanded_k=lat_ctrl.last_curvature,
@@ -600,7 +607,7 @@ def run(settings: Settings, game: GameProfile | str, *,
                                 engaged=ai_steering,
                                 lane_change=lane_change.active or lat_ctrl.last_in_lane_change):
                             # Queued to the session's background writer.
-                            ctrl_cfg.save(game=game_id)
+                            driving_style.save(game=game_id)
                             lead = ctrl_cfg.lookahead_s + effective_anticipation(ctrl_cfg)
                             if abs(lead - last_lead_report) >= 0.02:
                                 last_lead_report = lead
@@ -837,6 +844,10 @@ def run(settings: Settings, game: GameProfile | str, *,
                     elif key == KEY_END and hk("nav_clear"):
                         nav.clear()
                         print("NAV: queue cleared")
+                    elif key == KEY_HOME and hk("driving_style"):
+                        style_name = driving_style.cycle()
+                        set_banner(f"Driving style: {style_name}", COL_ACCENT_BLUE, 2.0)
+                        print(f"driving style: {style_name}")
                     elif key == ord("k"):
                         ctrl_cfg.curvature_anticipation_s = round(max(
                             -0.4, ctrl_cfg.curvature_anticipation_s - 0.05), 2)

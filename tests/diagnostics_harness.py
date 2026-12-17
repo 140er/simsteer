@@ -11,7 +11,7 @@ import numpy as np
 
 def drive(monkeypatch, root, *, frames=80, period=.05, gap_at=None,
           overrides=(), log=True, log_timing=False, render=False, on_frame=None,
-          instrument=False):
+          instrument=False, settings=None, keys=None):
     from simsteer.app.settings import Settings
     from simsteer.calib.flow import CalibFlow
     from simsteer.core.learners.livecalib import CalStatus
@@ -147,9 +147,10 @@ def drive(monkeypatch, root, *, frames=80, period=.05, gap_at=None,
     path = root / "run.jsonl"
     with contextlib.redirect_stdout(io.StringIO()):
         state.rc = loop.run(
-            Settings(no_tuner=True, no_probe=True, force_engage=True, hud_mode="dev"),
+            settings or Settings(no_tuner=True, no_probe=True, force_engage=True,
+                                 hud_mode="dev"),
             "ets2", source=Source(), make_telemetry=lambda: tel, clock=clock,
-            keys=loop.NoKeys(), model=SimpleNamespace(step=lambda *a, **kw: (None, None)),
+            keys=keys or loop.NoKeys(), model=SimpleNamespace(step=lambda *a, **kw: (None, None)),
             headless=not render, max_frames=frames, log_path=str(path) if log else None,
             log_timing=log_timing)
     state.rows = [json.loads(line) for line in path.read_text().splitlines()] if log else []
