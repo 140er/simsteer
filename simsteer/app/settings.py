@@ -101,6 +101,10 @@ class Settings:
     # Write a summary report at the end of a trip. Default OFF because
     # it writes a file after every session.
     trip_report: bool = False
+    # Follow the route set in the game (ETS2): lane changes toward exits
+    # and a speed cap for the road ahead. Default ON; it only acts while
+    # a route is set and SimSteer is engaged.
+    navigate: bool = True
 
     def __post_init__(self) -> None:
         # Dataclass defaults for mutable types (list/dict) can't be

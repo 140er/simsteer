@@ -546,7 +546,8 @@ class LateralController:
                 actual_wheel_angle: float | None = None,
                 lane_change_command_active: bool = False,
                 dt: float = 0.05, wheel_sign: float = 1.0,
-                actual_yaw_rate: float | None = None) -> float:
+                actual_yaw_rate: float | None = None,
+                route_curvature: float = 0.0, route_weight: float = 0.0) -> float:
         """Plan -> gamepad axis. Wheel angle (rad) feeds straight bias
         trim; wheel plus yaw rate (rad/s) feeds tire-slip estimation.
         Missing telemetry disables the corresponding feedback for this
@@ -620,6 +621,13 @@ class LateralController:
         self.last_curve_gain = 1.0 + (
             (cfg.learned_curve_gain - 1.0) * self.curve_weight if cfg.auto_curve_gain else 0.0)
         k_total *= self.last_curve_gain
+
+        # Navigation steers a junction turn along the route: its curvature
+        # replaces the plan's by `route_weight`. Treated like a lane change
+        # by the learners and the trim, which only fit lane keeping.
+        if route_weight > 0.0:
+            k_total += min(route_weight, 1.0) * (route_curvature - k_total)
+            self.last_in_lane_change = True
 
         self.last_curvature = k_total
         self.last_authority = authority
@@ -723,6 +731,8 @@ class LongitudinalController:
     def __init__(self, cfg: ControllerConfig | None = None) -> None:
         self.cfg = cfg or ControllerConfig()
         self.speed_scale = 1.0
+        # Speed the route ahead allows (navigation); inf = no limit.
+        self.route_speed_cap = float("inf")
         self.last_v_target = 0.0
         self.last_a_target = 0.0
         self.last_a_cmd = 0.0
@@ -856,6 +866,11 @@ class LongitudinalController:
         # `max_speed_mps`, we don't follow — the P term then naturally
         # brakes (or eases off throttle) as v_ego approaches the cap.
         v_target = min(v_target, cfg.max_speed_mps)
+        if self.route_speed_cap < v_target:
+            # A bend of the route the camera may not see yet: do not let
+            # the plan's own acceleration push through the cap.
+            v_target = max(0.0, self.route_speed_cap)
+            a_target = min(a_target, 0.0)
         a_cmd = a_target + cfg.speed_p_gain * (v_target - v_ego)
         # And belt-and-braces: never command positive accel once we're
         # at/above the cap, even if the plan's a_target was high.

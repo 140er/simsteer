@@ -15,28 +15,30 @@ maneuver in our port means issuing the same lane-change request as
 the manual keys. DrivingModel converts its rising edge into one pulse;
 the model decides when the maneuver ends.
 
-Route source for games (none have a real Mapbox-equivalent):
-  - **ETS2**: SCS exposes `navigation_distance` / `navigation_time` to
-    DESTINATION only — no per-maneuver breakdown. We display it but
-    can't auto-queue maneuvers from it.
+Route source:
+  - **ETS2**: the route the player set in the game, read from the game
+    itself (`runtime/telemetry/ets2_route.py`) and turned into maneuvers
+    by `core/route.py`. `RouteNavigator` below drives it: lane changes
+    toward an exit or fork, and a speed cap for the road ahead.
+    See docs/NAVIGATE.md.
   - **AC / Forza**: no nav data exposed at all.
 
-So practically the queue is populated by the user via global hotkeys
-(F1 = queue LEFT, F2 = queue RIGHT, F3 = clear queue). The queue
+Without a route the queue is populated by the user via global hotkeys
+(PgUp = queue LEFT, PgDn = queue RIGHT, End = clear queue). The queue
 auto-decrements each frame and fires lane-changes at the trigger
-distance. Future work: read ETS2's HUD minimap to auto-detect turns,
-or hook into a separate Mapbox client.
-
-Hotkeys (global — work while game is focused):
-    F1  queue LEFT  at NAV_DEFAULT_DISTANCE_M (default 250 m)
-    F2  queue RIGHT at NAV_DEFAULT_DISTANCE_M
-    F3  clear queue
+distance. A queued maneuver goes before the route.
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from enum import IntEnum
+
+import numpy as np
+
+from simsteer.core.route import Maneuver as RouteManeuver
+from simsteer.core.route import Position, RouteGuide, RouteNode
 
 # Default planning distance when the user queues a maneuver via the
 # global hotkey (PageUp/PageDown). Set just above the trigger so the
@@ -80,6 +82,182 @@ class Maneuver:
     fired: bool = False        # True once the lane-change request started
     fire_until_t: float = 0.0  # wall time the request expires
     age_s: float = 0.0         # seconds since added to queue
+
+
+# Route guidance starts this long before a maneuver, and never later
+# than the minimum distance.
+ROUTE_PREP_S = 20.0
+ROUTE_PREP_MIN_M = 300.0
+# Between two lane changes toward the same side: the first has to finish
+# and the model has to see the next lane.
+ROUTE_LANE_CHANGE_GAP_S = 8.0
+# Braking the route speed cap plans with, and how far ahead it looks.
+ROUTE_DECEL_MPS2 = 1.2
+# Sideways acceleration the cap allows in a bend: a loaded truck, not a car.
+ROUTE_LAT_ACCEL_MPS2 = 2.0
+ROUTE_SPEED_HORIZON_M = 400.0
+# The slowest the cap goes: the truck has to keep rolling through a turn.
+ROUTE_MIN_SPEED_MPS = 3.0
+# A junction turn is steered along the route, because the model does not
+# turn off a road by itself: from this far before the junction ...
+TURN_STEER_LEAD_M = 25.0
+# ... handing over to the route within this distance, and back to the model
+# over this distance after the junction.
+TURN_STEER_BLEND_M = 8.0
+TURN_STEER_TAIL_M = 15.0
+# Aim this far ahead on the route (seconds of travel, within the limits).
+TURN_LOOKAHEAD_S = 1.2
+TURN_LOOKAHEAD_MIN_M = 6.0
+TURN_LOOKAHEAD_MAX_M = 15.0
+# The lane the truck holds through the turn is where it was when the
+# turn began, within this much of the road's centre line.
+TURN_MAX_OFFSET_M = 6.0
+# The driving HUD names the next maneuver from this far.
+ROUTE_CHIP_M = 2000.0
+
+# A neighbouring lane: its far line is seen, about a lane away from the
+# near one, at these distances ahead.
+LANE_MIN_PROB = 0.5
+LANE_MIN_WIDTH_M = 2.6
+LANE_MAX_WIDTH_M = 5.5
+LANE_CHECK_X = slice(4, 12)     # about 3 to 30 m ahead
+
+
+def lanes_beside(lane_lines: np.ndarray, lane_lines_prob: np.ndarray) -> tuple[bool, bool]:
+    """(left, right): whether the model sees a lane next to ours."""
+    y = lane_lines[:, LANE_CHECK_X, 0].mean(axis=1)
+
+    def lane(far: int, near: int) -> bool:
+        width = abs(float(y[far] - y[near]))
+        return bool(lane_lines_prob[far] > LANE_MIN_PROB and lane_lines_prob[near] > LANE_MIN_PROB
+                    and LANE_MIN_WIDTH_M <= width <= LANE_MAX_WIDTH_M)
+    return lane(0, 1), lane(3, 2)
+
+
+class RouteNavigator:
+    """Follows the game's route: which maneuver is next, the lane-change
+    request toward it and the speed the road ahead allows."""
+
+    def __init__(self) -> None:
+        self._generation: int | None = None
+        self.guide: RouteGuide | None = None
+        self.source_status = "no route"
+        self.position: Position | None = None
+        self.maneuver: RouteManeuver | None = None
+        self.distance_m = math.inf        # to the start of `maneuver`
+        self.speed_cap = math.inf
+        # Steering along the route through a turn: curvature (1/m, left
+        # positive) and how much of it to use, 0 = the model alone.
+        self.steer_curvature = 0.0
+        self.steer_weight = 0.0
+        self._turn: RouteManeuver | None = None
+        self._turn_offset = 0.0
+        self.lane_changes = 0             # requests made, for diagnostics
+        self._request: int | None = None
+        self._request_until = 0.0
+        self._next_request_t = 0.0
+
+    def set_route(self, generation: int, nodes: tuple[RouteNode, ...] | None,
+                  status: str) -> None:
+        self.source_status = status
+        if generation == self._generation:
+            return
+        self._generation = generation
+        try:
+            self.guide = RouteGuide(nodes) if nodes else None
+        except ValueError:
+            self.guide = None
+        self.position = self.maneuver = None
+        self.distance_m = self.speed_cap = math.inf
+
+    @property
+    def active(self) -> bool:
+        return self.position is not None
+
+    def tick(self, pose: tuple[float, float, float, float] | None, v_ego: float, now_t: float,
+             lanes: tuple[bool, bool], hold_s: float) -> int | None:
+        """`pose` is the truck's (x, z, heading x, heading z). Returns the
+        lane-change desire to request this frame, or None."""
+        self.position = self.maneuver = None
+        self.distance_m = self.speed_cap = math.inf
+        self.steer_curvature = self.steer_weight = 0.0
+        pos = self.guide.locate(*pose) if self.guide is not None and pose is not None else None
+        if pos is None:
+            self._request = self._turn = None
+            return None
+        self.position = pos
+        self.speed_cap = max(ROUTE_MIN_SPEED_MPS, self.guide.speed_cap(
+            pos.s, ROUTE_LAT_ACCEL_MPS2, ROUTE_DECEL_MPS2, ROUTE_SPEED_HORIZON_M))
+        self._steer_turn(pose, pos, v_ego)
+        m = self.guide.next_maneuver(pos.s)
+        if m is not None:
+            self.maneuver = m
+            self.distance_m = max(0.0, m.s_start - pos.s)
+
+        if self._request is not None and now_t >= self._request_until:
+            self._request = None
+        # Keep to the maneuver's side from the preparation distance until
+        # the route has left the junction: first the lanes of the road, then
+        # the exit lane when it opens.
+        if (m is not None and m.kind in ("exit", "fork") and self._request is None
+                and now_t >= self._next_request_t
+                and self.distance_m <= max(ROUTE_PREP_MIN_M, ROUTE_PREP_S * max(v_ego, 0.0))
+                and lanes[0 if m.side == "left" else 1]):
+            self._request = (_DESIRE_LANE_CHANGE_LEFT if m.side == "left"
+                             else _DESIRE_LANE_CHANGE_RIGHT)
+            self._request_until = now_t + hold_s
+            self._next_request_t = now_t + ROUTE_LANE_CHANGE_GAP_S
+            self.lane_changes += 1
+        return self._request
+
+    def _steer_turn(self, pose: tuple[float, float, float, float], pos: Position,
+                    v_ego: float) -> None:
+        turn = self._turn
+        if turn is None:
+            turn = next((m for m in self.guide.maneuvers if m.kind == "turn"
+                         and m.s_start - TURN_STEER_LEAD_M <= pos.s < m.s_end), None)
+            if turn is None:
+                return
+            self._turn = turn
+            self._turn_offset = min(max(pos.lateral, -TURN_MAX_OFFSET_M), TURN_MAX_OFFSET_M)
+        elif pos.s >= turn.s_end + TURN_STEER_TAIL_M or pos.s < turn.s_start - 2 * TURN_STEER_LEAD_M:
+            self._turn = None
+            return
+        rise = (pos.s - (turn.s_start - TURN_STEER_LEAD_M)) / TURN_STEER_BLEND_M
+        fall = (turn.s_end + TURN_STEER_TAIL_M - pos.s) / TURN_STEER_TAIL_M
+        self.steer_weight = min(max(min(rise, fall), 0.0), 1.0)
+        lookahead = min(max(TURN_LOOKAHEAD_S * max(v_ego, 0.0), TURN_LOOKAHEAD_MIN_M),
+                        TURN_LOOKAHEAD_MAX_M)
+        self.steer_curvature = self.guide.pursuit_curvature(
+            *pose, pos.s, lookahead, self._turn_offset)
+
+    def hud_chip(self) -> str:
+        """The next maneuver for the driving HUD, once it is within reach."""
+        m = self.maneuver
+        if m is None or self.distance_m > ROUTE_CHIP_M:
+            return ""
+        arrow = "←" if m.side == "left" else "→"
+        return f"{arrow} {m.label()} {round(self.distance_m, -1):.0f} m"
+
+    def hud_line(self) -> str:
+        if self.guide is None:
+            return f"NAV {self.source_status}"
+        if self.position is None:
+            return "NAV off route"
+        parts = []
+        if self.maneuver is not None:
+            arrow = "←" if self.maneuver.side == "left" else "→"
+            parts.append(f"NAV {arrow} {self.maneuver.label()} {self.distance_m:4.0f} m")
+        else:
+            parts.append("NAV follow the road")
+        parts.append(f"dest {self.position.remaining / 1000:.1f} km")
+        if math.isfinite(self.speed_cap) and self.speed_cap < 60.0:
+            parts.append(f"cap {self.speed_cap * 3.6:.0f} km/h")
+        if self._request is not None:
+            parts.append("LANE " + ("←" if self._request == _DESIRE_LANE_CHANGE_LEFT else "→"))
+        if self.steer_weight > 0.0:
+            parts.append(f"ROUTE STEER {self.steer_weight * 100:.0f}%")
+        return "  ".join(parts)
 
 
 class NavManager:

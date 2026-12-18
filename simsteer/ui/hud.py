@@ -45,6 +45,7 @@ class HudState:
     probe_active: bool = False
     manual_override: bool = False
     lane_change: str | None = None
+    nav: str = ""                   # next route maneuver, e.g. "→ exit right 420 m"
     lead_following: bool = False
     aeb: bool = False
     fps: float = 0.0
@@ -136,6 +137,8 @@ class HudRenderer:
             out.append(("MANUAL", COL_ACCENT_BLUE))
         if s.lane_change:
             out.append(("← Lane" if s.lane_change == "L" else "Lane →", COL_ACCENT_YELLOW))
+        if s.nav:
+            out.append((s.nav, COL_ACCENT_GREEN))
         out.append(
             (
                 "ACC On" if s.acc_enabled else "ACC Off",

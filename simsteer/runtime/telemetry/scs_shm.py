@@ -49,6 +49,9 @@ OFF_TRUCK_WHEEL_STEERING = 1200   # float[16] radians, per wheel
 # 6th zone (vectors) starts at 1640. config_fv (228 bytes) -> truck_fv at 1868.
 # truck_fv layout: lv_acc(12) av_acc(12) acc(12) aa_acc(12) cabinAV(12) cabinAA(12)
 OFF_CABIN_AV_Y = 1920             # float rotations/s, cabin angular velocity Y
+# 8th zone (doubles) starts at 2200: truck world placement, coordinateX/Y/Z
+# in metres, then rotationX (heading), Y, Z as fractions of a turn.
+OFF_WORLD_PLACEMENT = 2200
 # Revision 12 config_s starts at 2300: brand ID, brand display name,
 # truck ID, each a 64-byte NUL-terminated UTF-8 string.
 OFF_TRUCK_BRAND_ID = 2300
@@ -185,6 +188,21 @@ class ScsTelemetry:
         """Cabin angular velocity around the vertical axis (rad/s)."""
         turns_per_s = self._read_float(OFF_CABIN_AV_Y)
         return None if turns_per_s is None else turns_per_s * math.tau
+
+    def world_pose(self) -> tuple[float, float, float, float] | None:
+        """Truck position and heading on the game's ground plane:
+        (x, z, heading x, heading z), x east and z south. Heading 0 looks
+        north and grows turning left, so forward is (-sin, -cos)."""
+        if not self.available:
+            return None
+        try:
+            x, _, z, heading = struct.unpack_from("<4d", self._mm, OFF_WORLD_PLACEMENT)
+        except struct.error:
+            return None
+        if not all(math.isfinite(v) for v in (x, z, heading)):
+            return None
+        a = heading * math.tau
+        return x, z, -math.sin(a), -math.cos(a)
 
     def close(self) -> None:
         if self._mm is not None:
