@@ -85,9 +85,9 @@ class Maneuver:
 
 
 # Route guidance starts this long before a maneuver, and never later
-# than the minimum distance.
-ROUTE_PREP_S = 20.0
-ROUTE_PREP_MIN_M = 300.0
+# than the minimum distance: room for three lane changes on a motorway.
+ROUTE_PREP_S = 45.0
+ROUTE_PREP_MIN_M = 500.0
 # Between two lane changes toward the same side: the first has to finish
 # and the model has to see the next lane.
 ROUTE_LANE_CHANGE_GAP_S = 8.0
@@ -199,15 +199,19 @@ class RouteNavigator:
         # Keep to the maneuver's side from the preparation distance until
         # the route has left the junction: first the lanes of the road, then
         # the exit lane when it opens.
-        if (m is not None and m.kind in ("exit", "fork") and self._request is None
+        if (m is not None and m.kind != "turn" and self._request is None
                 and now_t >= self._next_request_t
-                and self.distance_m <= max(ROUTE_PREP_MIN_M, ROUTE_PREP_S * max(v_ego, 0.0))
-                and lanes[0 if m.side == "left" else 1]):
-            self._request = (_DESIRE_LANE_CHANGE_LEFT if m.side == "left"
-                             else _DESIRE_LANE_CHANGE_RIGHT)
-            self._request_until = now_t + hold_s
-            self._next_request_t = now_t + ROUTE_LANE_CHANGE_GAP_S
-            self.lane_changes += 1
+                and self.distance_m <= max(ROUTE_PREP_MIN_M, ROUTE_PREP_S * max(v_ego, 0.0))):
+            toward = 0 if m.side == "left" else 1
+            # An exit or fork: take every lane toward its side. Staying on
+            # the road past a lane that leaves it: one lane over, and only
+            # from the outer lane.
+            if lanes[toward] and (m.kind != "stay" or not lanes[1 - toward]):
+                self._request = (_DESIRE_LANE_CHANGE_LEFT if m.side == "left"
+                                 else _DESIRE_LANE_CHANGE_RIGHT)
+                self._request_until = now_t + hold_s
+                self._next_request_t = now_t + ROUTE_LANE_CHANGE_GAP_S
+                self.lane_changes += 1
         return self._request
 
     def _steer_turn(self, pose: tuple[float, float, float, float], pos: Position,

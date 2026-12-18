@@ -24,12 +24,16 @@ TURN_MIN_ANGLE = math.radians(35.0)
 BRANCH_MAX_ANGLE = math.radians(60.0)
 # Ways out closer together than this are lanes of one road, not a choice.
 BRANCH_MIN_SEPARATION_M = 1.5
-# How far a way out may sit off the entry axis and still be "straight on".
-STRAIGHT_MAX_OFFSET_M = 3.0
-# One radian of heading change weighs as much as this many metres sideways
-# when picking the straightest way out.
-ANGLE_WEIGHT_M = 20.0
+# The centre line of the road that carries on moves at least this far
+# sideways when one of its lanes leaves with the exit.
+LANE_DROP_MIN_SHIFT_M = 2.0
+# Two ways out within this angle of each other run side by side.
+SAME_DIRECTION_ANGLE = math.radians(5.0)
 SAMPLE_STEP_M = 4.0
+# The truck is looked for around where it was last (samples back and
+# ahead); farther off than this, on the whole route.
+NEAR_BACK, NEAR_AHEAD = 15, 60
+NEAR_MAX_OFF_M = 20.0
 # Farther than this from the route the game is about to re-route.
 OFF_ROUTE_M = 40.0
 
@@ -50,14 +54,14 @@ class RouteNode:
 
 @dataclass(frozen=True)
 class Maneuver:
-    kind: str        # "exit", "fork" or "turn"
+    kind: str        # "exit", "fork", "turn" or "stay" (on the road, off its exit lane)
     side: str        # "left" or "right"
     s_start: float   # route distance where the junction piece begins
     s_end: float     # ... and where the route leaves it
     angle: float     # heading change through it, radians, right positive
 
     def label(self) -> str:
-        if self.kind == "fork":
+        if self.kind in ("fork", "stay"):
             return f"keep {self.side}"
         return f"{self.kind} {self.side}"
 
@@ -67,7 +71,7 @@ class Position:
     s: float            # distance driven along the route, metres
     lateral: float      # metres right of the route's centre line
     heading_err: float  # truck heading minus route heading, right positive
-    remaining: float    # metres to the destination
+    remaining: float    # to the destination, as the game's route advisor counts it
 
 
 def _cross(ax: float, az: float, bx: float, bz: float) -> float:
@@ -97,7 +101,6 @@ def classify(entry: RouteNode, leave: RouteNode) -> tuple[str, str, float] | Non
         return "turn", "right" if angle > 0 else "left", angle
 
     route_off = offset(leave.x, leave.z)
-    route_dev = abs(route_off) + ANGLE_WEIGHT_M * abs(angle)
     others = []
     for bx, bz, bdx, bdz in entry.branches:
         b_angle = _angle(ex, ez, bdx, bdz)
@@ -106,17 +109,24 @@ def classify(entry: RouteNode, leave: RouteNode) -> tuple[str, str, float] | Non
         b_off = offset(bx, bz)
         if abs(b_off - route_off) < BRANCH_MIN_SEPARATION_M:
             continue
-        others.append((abs(b_off) + ANGLE_WEIGHT_M * abs(b_angle), b_off))
+        others.append((abs(b_angle), abs(b_off), b_off))
     if not others:
         return None
-    best_dev, best_off = min(others)
-    if route_dev <= best_dev and abs(route_off) <= STRAIGHT_MAX_OFFSET_M:
-        return None                       # the route is the way straight on
-    side = "right" if route_off > best_off else "left"
-    # The other road carries straight on: we leave it. Otherwise both bend
-    # away and it is a split.
-    kind = "exit" if route_dev > best_dev and best_dev <= STRAIGHT_MAX_OFFSET_M else "fork"
-    return kind, side, angle
+    # Against the straightest other way out. A carriageway's centre line
+    # shifts sideways where a lane is added or dropped, so it is the angle
+    # that tells the road that carries on from the one that leaves it.
+    other_angle, _, other_off = min(others)
+    side = "right" if route_off > other_off else "left"
+    if abs(angle) + SAME_DIRECTION_ANGLE < other_angle:
+        # The route is the road that carries on. Where its centre line
+        # steps away from the road that leaves, the outer lane leaves with
+        # it: stay out of that lane.
+        if abs(route_off) >= LANE_DROP_MIN_SHIFT_M and (route_off > 0) == (side == "right"):
+            return "stay", side, angle
+        return None
+    if other_angle + SAME_DIRECTION_ANGLE < abs(angle):
+        return "exit", side, angle        # the other road carries on, we leave it
+    return "fork", side, angle            # both carry on side by side: a split
 
 
 class RouteGuide:
@@ -151,10 +161,21 @@ class RouteGuide:
         self._tz = np.diff(self._z) / seg
         self.length = float(self._s[-1])
         self.node_s = tuple(float(self._s[i]) for i in node_at)
+        self._node_remaining = tuple(n.dist_to_end for n in self.nodes)
         # Curvature at the joints between samples, right positive.
         turn = np.arctan2(self._tx[:-1] * self._tz[1:] - self._tz[:-1] * self._tx[1:],
                           self._tx[:-1] * self._tx[1:] + self._tz[:-1] * self._tz[1:])
         self._k = np.concatenate(([0.0], turn / np.maximum(0.5 * (seg[:-1] + seg[1:]), 1e-3), [0.0]))
+        # Inside a junction piece the curve through the nodes is not the
+        # road: the nodes sit on the centre of whatever road ends there,
+        # so the curve wiggles sideways where the road does not. Count
+        # only the heading change, spread over the piece.
+        for i, node in enumerate(self.nodes[:-1]):
+            if node.link == LINK_PREFAB:
+                a, b = node_at[i], node_at[i + 1]
+                nxt = self.nodes[i + 1]
+                length = max(float(self._s[b] - self._s[a]), 1.0)
+                self._k[a:b + 1] = _angle(node.dx, node.dz, nxt.dx, nxt.dz) / length
         self.maneuvers = self._find_maneuvers()
         self._near = 0
 
@@ -173,18 +194,22 @@ class RouteGuide:
         """Project the truck (position and unit heading) on the route."""
         # The truck moves a metre or two between calls: look around the last
         # hit first, and over the whole route only when that fails.
-        lo = max(0, self._near - 50)
-        hi = min(len(self._tx), self._near + 400)
-        hit = self._project(x, z, lo, hi)
-        if hit is None or abs(hit[1]) > OFF_ROUTE_M:
-            hit = self._project(x, z, 0, len(self._tx))
-        if hit is None or abs(hit[1]) > OFF_ROUTE_M:
+        hit = self._project(x, z, hx, hz, max(0, self._near - NEAR_BACK),
+                            min(len(self._tx), self._near + NEAR_AHEAD))
+        if hit is None or hit[3] > NEAR_MAX_OFF_M:
+            hit = self._project(x, z, hx, hz, 0, len(self._tx))
+        if hit is None or hit[3] > OFF_ROUTE_M:
             return None
-        i, lateral, s = hit
+        i, lateral, s, _ = hit
         self._near = i
-        return Position(s, lateral, _angle(self._tx[i], self._tz[i], hx, hz), self.length - s)
+        # The game counts distance on its own scale (a city is drawn larger
+        # than the country around it): show the driver the game's figure.
+        remaining = float(np.interp(s, self.node_s, self._node_remaining))
+        return Position(s, lateral, _angle(self._tx[i], self._tz[i], hx, hz), remaining)
 
-    def _project(self, x: float, z: float, lo: int, hi: int) -> tuple[int, float, float] | None:
+    def _project(self, x: float, z: float, hx: float, hz: float, lo: int,
+                 hi: int) -> tuple[int, float, float, float] | None:
+        """(sample, metres right of the route, route distance, metres away)."""
         if hi <= lo:
             return None
         px = x - self._x[lo:hi]
@@ -194,9 +219,15 @@ class RouteGuide:
         seg = self._s[lo + 1:hi + 1] - self._s[lo:hi]
         along = np.clip(px * tx + pz * tz, 0.0, seg)
         d2 = (px - along * tx) ** 2 + (pz - along * tz) ** 2
+        # A route can pass itself closely (a loop ramp, the other
+        # carriageway): only where it runs the way the truck is facing.
+        d2 = np.where(tx * hx + tz * hz > 0.0, d2, np.inf)
+        if not np.isfinite(d2.min()):
+            return None
         j = int(np.argmin(d2))
         i = lo + j
-        return i, float(tx[j] * pz[j] - tz[j] * px[j]), float(self._s[i] + along[j])
+        return (i, float(tx[j] * pz[j] - tz[j] * px[j]), float(self._s[i] + along[j]),
+                math.sqrt(float(d2[j])))
 
     def next_maneuver(self, s: float) -> Maneuver | None:
         for m in self.maneuvers:

@@ -64,14 +64,14 @@ def test_lane_beside_needs_a_seen_line_a_lane_away():
 
 def test_no_request_far_from_the_exit():
     nav = navigator()
-    assert tick(nav, -100) is None
+    assert tick(nav, -100, v=10.0) is None       # 900 m to go, 45 s would be 450 m
     assert nav.maneuver.label() == "exit right"
     assert nav.distance_m == pytest.approx(900, abs=1)
 
 
 def test_requests_the_exit_side_inside_the_preparation_distance():
     nav = navigator()
-    assert tick(nav, -600) == RIGHT            # 400 m to go at 25 m/s: inside 20 s
+    assert tick(nav, -600) == RIGHT            # 400 m to go at 25 m/s: inside 45 s
     assert nav.lane_changes == 1
 
 
@@ -100,6 +100,29 @@ def test_takes_the_exit_lane_when_it_opens_inside_the_junction():
     assert tick(nav, -900, lanes=(True, False)) is None         # already rightmost
     assert tick(nav, -1050, t=1.0, lanes=(True, True)) == RIGHT  # the exit lane
     assert nav.distance_m == 0.0
+
+
+def stay_route() -> tuple[RouteNode, ...]:
+    """The motorway carries on, its right lane leaves with an exit: the
+    centre line of what carries on steps 4.5 m to the left."""
+    lean = math.radians(15)
+    return (
+        RouteNode(0, 0, *NORTH, 1500, link=LINK_ROAD),
+        RouteNode(0, -1000, *NORTH, 500, link=LINK_PREFAB,
+                  branches=((9.8, -1058.5, math.sin(lean), -math.cos(lean)),)),
+        RouteNode(-4.5, -1060, *NORTH, 440, link=LINK_ROAD),
+        RouteNode(-4.5, -1500, *NORTH, 0),
+    )
+
+
+def test_leaves_the_lane_that_turns_into_an_exit_only_from_that_lane():
+    nav = RouteNavigator()
+    nav.set_route(1, stay_route(), "ok")
+    assert tick(nav, -600, lanes=(True, True)) is None      # a middle lane: fine
+    assert nav.maneuver.kind == "stay" and nav.maneuver.label() == "keep left"
+    assert tick(nav, -620, t=1.0, lanes=(True, False)) == LEFT   # the outer lane
+    assert tick(nav, -800, t=20.0, lanes=(True, True)) is None   # one lane over is enough
+    assert nav.lane_changes == 1
 
 
 def test_nothing_after_the_junction():

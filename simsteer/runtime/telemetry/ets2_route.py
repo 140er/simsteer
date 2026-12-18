@@ -40,7 +40,8 @@ NODE_SIZE = 0x38
 NODE_COORDS, NODE_ROTATION = 0x00, 0x10
 NODE_BACKWARD, NODE_FORWARD, NODE_UID = 0x20, 0x28, 0x30
 KDOP_ITEM_TYPE = 0x0A
-PREFAB_NODES = 0x0              # filled in from the game, see _prefab_nodes
+PREFAB_NODES = 0x60            # prefab_item -> its node pointers, unused slots null
+PREFAB_MAX_NODES = 6
 COORD_SCALE = 1.0 / 256.0      # node coordinates are 24.8 fixed point
 
 MAX_ROUTE_ITEMS = 6000
@@ -295,20 +296,12 @@ class RouteReader:
 
     def _prefab_nodes(self, prefab: int, skip: set[int]) -> tuple:
         """The prefab's other nodes, each with its direction pointing out."""
-        if not PREFAB_NODES:
-            return ()
-        head = self.mem.read(prefab + PREFAB_NODES, 0x18)
-        if head is None:
-            return ()
-        data, count = struct.unpack_from("<QQ", head, ARRAY_DATA)
-        if not data or not 2 <= count <= 16:
-            return ()
-        pointers = self.mem.read(data, count * 8)
+        pointers = self.mem.read(prefab + PREFAB_NODES, PREFAB_MAX_NODES * 8)
         if pointers is None:
             return ()
         out = []
         for (node_at,) in struct.iter_unpack("<Q", pointers):
-            if node_at in skip:
+            if not node_at or node_at in skip:
                 continue
             node = self.mem.read(node_at, NODE_SIZE)
             if node is None:
@@ -316,6 +309,8 @@ class RouteReader:
             cx, _, cz = struct.unpack_from("<3i", node, NODE_COORDS)
             dx, dz = node_direction(*struct.unpack_from("<4f", node, NODE_ROTATION))
             back, fwd = struct.unpack_from("<2Q", node, NODE_BACKWARD)
+            if prefab not in (back, fwd):
+                continue                  # not a node of this prefab after all
             # A node points from its backward piece to its forward piece.
             sign = 1.0 if back == prefab else -1.0
             out.append((cx * COORD_SCALE, cz * COORD_SCALE, sign * dx, sign * dz))

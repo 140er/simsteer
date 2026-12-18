@@ -39,6 +39,34 @@ def test_staying_on_the_motorway_past_an_exit_is_no_maneuver():
     assert junction(node(0, -200), RAMP_RIGHT, ONCOMING) is None
 
 
+def test_staying_on_the_motorway_where_its_right_lane_leaves():
+    # The road that carries on has one lane less: its centre steps left.
+    kind, side, _ = junction(node(-4.5, -200), RAMP_RIGHT, ONCOMING)
+    assert (kind, side) == ("stay", "left")
+
+
+def test_a_loop_of_the_route_does_not_capture_the_truck():
+    # Out north, a U-turn, back south 30 m to the west of the way out.
+    guide = RouteGuide([
+        node(0, 0, link=LINK_ROAD), node(0, -300, link=LINK_ROAD),
+        node(-30, -300, 180, link=LINK_ROAD), node(-30, 0, 180)])
+    # 14 m left of the way out: nearer the way out, and facing along it.
+    pos = guide.locate(-14.0, -150.0, *NORTH)
+    assert pos.s == pytest.approx(150.0, abs=1.0) and pos.lateral == pytest.approx(-14.0, abs=0.1)
+    # Nearer the way back, but still facing north: still on the way out.
+    pos = guide.locate(-18.0, -160.0, *NORTH)
+    assert pos.s == pytest.approx(160.0, abs=1.0)
+
+
+def test_speed_cap_ignores_the_sideways_step_of_a_junction_piece():
+    # A straight road whose centre line steps 10 m right inside a 15 m
+    # junction piece (one road becoming two carriageways).
+    guide = RouteGuide([
+        node(0, 0, link=LINK_ROAD), node(0, -300, link=LINK_PREFAB),
+        node(10, -315, link=LINK_ROAD), node(10, -600)])
+    assert guide.speed_cap(250.0, 2.0, 1.2) > 40.0
+
+
 def test_exit_on_the_left():
     kind, side, _ = junction(node(-12, -200, -8), MAINLINE)
     assert (kind, side) == ("exit", "left")
@@ -85,7 +113,8 @@ def test_position_on_the_route():
     assert pos.s == pytest.approx(100.0, abs=0.5)
     assert pos.lateral == pytest.approx(3.0, abs=0.05)      # right of the centre line
     assert pos.heading_err == pytest.approx(0.0, abs=1e-6)
-    assert pos.remaining == pytest.approx(guide.length - 100.0, abs=0.5)
+    # The game's own figure: 930 at the first node, 430 at the second.
+    assert pos.remaining == pytest.approx(830.0, abs=0.5)
     assert guide.locate(-2.0, -100.0, *direction(10)).lateral == pytest.approx(-2.0, abs=0.05)
     assert guide.locate(-2.0, -100.0, *direction(10)).heading_err == pytest.approx(
         math.radians(10), abs=1e-3)
@@ -125,3 +154,24 @@ def test_speed_cap_in_a_quarter_circle():
 def test_a_route_needs_two_nodes():
     with pytest.raises(ValueError):
         RouteGuide([node(0, 0)])
+
+
+def test_junctions_of_a_route_recorded_in_the_game():
+    """31 junction pieces of a 10 km route out of Amsterdam (ETS2 1.62),
+    positions relative to the node the route enters by. The expected
+    maneuvers were checked by hand against the geometry."""
+    import json
+    from pathlib import Path
+
+    cases = json.loads((Path(__file__).parent / "fixtures" / "ets2_route_junctions.json").read_text())
+    got = []
+    for c in cases:
+        entry = RouteNode(*c["entry"], 0.0, link=LINK_PREFAB,
+                          branches=tuple(tuple(b) for b in c["branches"]))
+        what = classify(entry, RouteNode(*c["leave"], 0.0))
+        got.append(what and f"{what[0]} {what[1]}")
+    assert got == [c["want"] for c in cases]
+    assert [g for g in got if g] == [
+        "exit right", "stay left", "exit right", "fork right", "stay left", "fork right",
+        "fork right", "stay left", "exit right", "turn left", "fork right", "fork right",
+        "turn right", "turn left"]

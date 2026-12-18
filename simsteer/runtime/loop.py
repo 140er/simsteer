@@ -222,6 +222,7 @@ def run(settings: Settings, game: GameProfile | str, *,
     manual = ManualInputs()
     nav = NavManager()
     route_nav = RouteNavigator()
+    lanes_seen = (False, False)
     route_source = None
     if settings.navigate and game_id in ("ets2", "ats") and isinstance(clock, LiveClock):
         from simsteer.runtime.telemetry.ets2_route import Ets2Route
@@ -522,8 +523,7 @@ def run(settings: Settings, game: GameProfile | str, *,
                                            and not manual.steer_override)
                             route_idx = route_nav.tick(
                                 getattr(tel, "world_pose", lambda: None)(), v_ego, now_perf,
-                                lanes_beside(decoded.lane_lines, decoded.lane_lines_prob)
-                                if driving else (False, False),
+                                lanes_seen if driving else (False, False),
                                 ctrl_cfg.lane_change_hold_s)
                             # A maneuver queued by hand goes before the route.
                             if nav_desire_idx is None:
@@ -539,6 +539,8 @@ def run(settings: Settings, game: GameProfile | str, *,
                         t_ctrl = time.perf_counter()
                         decoded = decode(vision_out, policy_out)
                         require_finite("decoded", **vars(decoded))
+                        # For navigation's next frame: lanes next to ours.
+                        lanes_seen = lanes_beside(decoded.lane_lines, decoded.lane_lines_prob)
                         if lane_change.observe(decoded.desire_state,
                                                ctrl_cfg.lane_change_desire_threshold):
                             set_banner("Lane change complete", COL_ACCENT_BLUE, 1.5)
@@ -957,6 +959,12 @@ def run(settings: Settings, game: GameProfile | str, *,
                                           if math.isfinite(route_nav.speed_cap) else None),
                             "desire": nav_desire_idx,
                             "lane_changes": route_nav.lane_changes,
+                            "lanes": list(lanes_seen),
+                            "lane_y": [round(float(v), 2) for v in
+                                       decoded.lane_lines[:, 4:12, 0].mean(axis=1)],
+                            "lane_prob": [round(float(v), 2) for v in decoded.lane_lines_prob],
+                            "edge_y": [round(float(v), 2) for v in
+                                       decoded.road_edges[:, 4:12, 0].mean(axis=1)],
                             "steer_weight": round(route_nav.steer_weight, 3),
                             "steer_curvature": round(route_nav.steer_curvature, 5),
                         }
