@@ -25,7 +25,7 @@ from collections.abc import Callable
 from simsteer.core.route import LINK_PREFAB, RouteNode
 from simsteer.games.processes import windows_process_id
 
-PROCESS_NAMES = ("eurotrucks2.exe", "amtrucks.exe")
+PROCESS_NAMES = ("eurotrucks2.exe",)
 
 # `mov rax, [rip+base_ctrl]`: the game's controller object.
 PATTERN_BASE_CTRL = "48 8b ? ? ? ? ? 48 8b ? 48 8b ? 48 8b 80"
@@ -357,7 +357,10 @@ class Ets2Route:
                 seen = None
                 self._publish(None, f"route unavailable: {e}")
                 self._stop.wait(5.0)
-            except OSError as e:
+            except Exception as e:
+                # Anything else (the game gone mid-read, a layout this code
+                # does not know): drop the route rather than leave an old
+                # one in use, and start over with the process.
                 if memory is not None:
                     memory.close()
                 memory = None

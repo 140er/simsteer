@@ -42,7 +42,7 @@ game update. Every read is checked (sizes, readable pointers, distances that
 fall along the route, total distance against the SDK's own navigation
 distance). When a check fails the route is "unavailable", the HUD says so and
 the manual queue keys (PgUp / PgDn / End) work as before. Tested on ETS2
-1.62. ATS uses the same engine but is not tested.
+1.62. ATS uses the same engine but is not tested, so navigation is ETS2 only.
 
 The truck's own position and heading come from the telemetry plugin SimSteer
 already needs.
@@ -122,4 +122,5 @@ Not done, known gaps:
   the route cap, whichever was lower. Left to the model's own speed plan
   SimSteer braked to a stop for a tunnel mouth, which is not navigation.
 - **Game updates** can move the memory layout. Then the HUD says "route
-  unavailable" and the manual queue keys work as before. ATS is untested.
+  unavailable" and the manual queue keys work as before. ATS is not
+  supported.

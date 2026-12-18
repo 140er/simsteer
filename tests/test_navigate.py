@@ -398,3 +398,32 @@ def test_lateral_controller_blends_in_the_route_curvature():
     assert ctrl1.last_curvature == pytest.approx(-0.05)
     assert abs(turning) > abs(straight) + 0.05
     assert ctrl1.last_in_lane_change and not ctrl0.last_in_lane_change
+
+
+def test_a_failing_reader_drops_the_route_instead_of_keeping_an_old_one(monkeypatch):
+    from simsteer.runtime.telemetry.ets2_route import Ets2Route
+
+    class Memory:
+        closed = False
+
+        def alive(self):
+            return True
+
+        def close(self):
+            self.closed = True
+
+    memory = Memory()
+    source = Ets2Route(open_memory=lambda: memory)
+    source._publish(exit_route(), "ok")
+    assert source.route[1] is not None
+
+    def boom(self):
+        source.close()                  # one pass of the loop is enough
+        raise struct.error("short read")
+    monkeypatch.setattr(RouteReader, "route_array", boom)
+    monkeypatch.setattr(ets2_route, "POLL_S", 0.0)
+    monkeypatch.setattr(source._stop, "wait", lambda timeout=None: source._stop.is_set())
+    source._run()
+    generation, nodes = source.route
+    assert nodes is None and source.status.startswith("route unavailable")
+    assert memory.closed

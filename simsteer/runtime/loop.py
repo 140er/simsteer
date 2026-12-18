@@ -224,7 +224,8 @@ def run(settings: Settings, game: GameProfile | str, *,
     route_nav = RouteNavigator()
     lanes_seen = (False, False)
     route_source = None
-    if settings.navigate and game_id in ("ets2", "ats") and isinstance(clock, LiveClock):
+    # ETS2 only: the route layout is not tested on ATS.
+    if settings.navigate and game_id == "ets2" and isinstance(clock, LiveClock):
         from simsteer.runtime.telemetry.ets2_route import Ets2Route
         route_source = Ets2Route()
         route_source.start()
@@ -539,8 +540,10 @@ def run(settings: Settings, game: GameProfile | str, *,
                         t_ctrl = time.perf_counter()
                         decoded = decode(vision_out, policy_out)
                         require_finite("decoded", **vars(decoded))
-                        # For navigation's next frame: lanes next to ours.
-                        lanes_seen = lanes_beside(decoded.lane_lines, decoded.lane_lines_prob)
+                        if route_source is not None:
+                            # For navigation's next frame: lanes next to ours.
+                            lanes_seen = lanes_beside(decoded.lane_lines,
+                                                      decoded.lane_lines_prob)
                         if lane_change.observe(decoded.desire_state,
                                                ctrl_cfg.lane_change_desire_threshold):
                             set_banner("Lane change complete", COL_ACCENT_BLUE, 1.5)
