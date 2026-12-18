@@ -105,6 +105,9 @@ class Settings:
     # and a speed cap for the road ahead. Default ON; it only acts while
     # a route is set and SimSteer is engaged.
     navigate: bool = True
+    # Steer junction turns along the route. Default OFF: in the one turn
+    # driven so far the truck ran wide (see docs/NAVIGATE.md).
+    navigate_turns: bool = False
 
     def __post_init__(self) -> None:
         # Dataclass defaults for mutable types (list/dict) can't be

@@ -374,7 +374,7 @@ def test_route_steering_only_acts_around_a_turn():
     assert nav.steer_weight == 0.0          # 100 m before the junction
     nav.tick((2.0, -185.0, *NORTH), 5.0, 1.0, (False, False), 2.5)
     assert nav.steer_weight == 1.0
-    assert "ROUTE STEER" in nav.hud_line()
+    assert "TURN 100%" in nav.hud_line()
 
 
 def test_route_speed_cap_slows_for_the_turn_but_keeps_rolling():

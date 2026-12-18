@@ -604,7 +604,8 @@ def run(settings: Settings, game: GameProfile | str, *,
                             wheel_sign=flow.steering_sign,
                             actual_yaw_rate=actual_yaw if tel.available else None,
                             route_curvature=route_nav.steer_curvature,
-                            route_weight=route_nav.steer_weight)
+                            route_weight=(route_nav.steer_weight
+                                          if settings.navigate_turns else 0.0))
                         require_finite("lateral", output=ai_steer)
                         # A driver override steers the truck, not the command.
                         ai_steering = (bool(pad and pad.engaged) and flow.ai_steering_ready
@@ -960,11 +961,6 @@ def run(settings: Settings, game: GameProfile | str, *,
                             "desire": nav_desire_idx,
                             "lane_changes": route_nav.lane_changes,
                             "lanes": list(lanes_seen),
-                            "lane_y": [round(float(v), 2) for v in
-                                       decoded.lane_lines[:, 4:12, 0].mean(axis=1)],
-                            "lane_prob": [round(float(v), 2) for v in decoded.lane_lines_prob],
-                            "edge_y": [round(float(v), 2) for v in
-                                       decoded.road_edges[:, 4:12, 0].mean(axis=1)],
                             "steer_weight": round(route_nav.steer_weight, 3),
                             "steer_curvature": round(route_nav.steer_curvature, 5),
                         }

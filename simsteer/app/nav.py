@@ -260,7 +260,7 @@ class RouteNavigator:
         if self._request is not None:
             parts.append("LANE " + ("←" if self._request == _DESIRE_LANE_CHANGE_LEFT else "→"))
         if self.steer_weight > 0.0:
-            parts.append(f"ROUTE STEER {self.steer_weight * 100:.0f}%")
+            parts.append(f"TURN {self.steer_weight * 100:.0f}%")
         return "  ".join(parts)
 
 
