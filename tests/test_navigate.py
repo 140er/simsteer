@@ -205,7 +205,7 @@ class FakeGame:
                 "488b08488b01488b80")
         at = 0x900           # lea rcx, [rax+gps] ...
         code[at:at + 18] = (bytes.fromhex("488d88") + struct.pack("<I", self.GPS_OFFSET)
-                            + bytes.fromhex("4885c974104 88b01488d54".replace(" ", "")))
+                            + bytes.fromhex("4885c97410488b01488d54"))
         self.blocks[self.base] = code
         self.size = len(code)
         self.ctrl = self.alloc(self.GPS_OFFSET + 0x100)
