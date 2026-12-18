@@ -170,7 +170,7 @@ def calibration_mismatch(calib: Calibration, frame_shape: tuple[int, ...]) -> st
     if (calib.image_w, calib.image_h) == (w, h):
         return None
     return (f"Camera calibration was made on a {calib.image_w}x{calib.image_h} picture, the "
-            f"device camera gives {w}x{h}: recalibrate (r) with the hook on")
+            f"device camera gives {w}x{h}: recalibrate (r) with it on")
 
 
 def _ms(value: float | None) -> float | None:
@@ -189,7 +189,8 @@ def run(settings: Settings, game: GameProfile | str, *,
         log_path: str | None = None,
         log_timing: bool = False,
         ffb_cap: float | None = None,
-        device_hook: bool = False) -> int:
+        device_hook: bool = False,
+        device_view: bool = False) -> int:
     """Run the driving loop for one pinned game until the user quits (q),
     the source runs out, or `max_frames` frames are done.
 
@@ -208,11 +209,17 @@ def run(settings: Settings, game: GameProfile | str, *,
     game_id = profile.id
     import_legacy_state()
     state_root = data_dir()
-    if source is None and device_hook:
+    if source is None and device_view:
+        # Off unless asked for: the game draws the device's view in every frame.
+        from simsteer.runtime.device_frames import VIEW_WARNING, DeviceFrames, DeviceView
+        print(f"Device camera view ON. {VIEW_WARNING}")
+        source = DeviceFrames(view=DeviceView())
+    elif source is None and device_hook:
         # Off unless asked for: the cab stays on screen, at a price.
         from simsteer.runtime.device_frames import HOOK_WARNING, DeviceFrames
         print(f"Device camera hook ON. {HOOK_WARNING}")
         source = DeviceFrames()
+    device_frames = device_hook or device_view
     if source is None:
         source = Capture(CaptureConfig(target_fps=20,
                                        window_processes=tuple(profile.process_names)))
@@ -371,7 +378,10 @@ def run(settings: Settings, game: GameProfile | str, *,
         banner_color = color
         banner_until = clock.now() + secs
 
-    if device_hook:
+    if device_view:
+        set_banner("Device camera view on: the game draws the road twice, which costs FPS",
+                   COL_ACCENT_RED, 10.0)
+    elif device_hook:
         set_banner("Device camera hook on: the game renders about a third more frames",
                    COL_ACCENT_RED, 10.0)
 
@@ -471,7 +481,7 @@ def run(settings: Settings, game: GameProfile | str, *,
                 if steering_output is not None:
                     current_fault = steering_output.take_fault() or current_fault
                 if fresh_frame:
-                    if device_hook and n_frames == 0:
+                    if device_frames and n_frames == 0:
                         mismatch = calibration_mismatch(calib, frame.shape)
                         if mismatch:
                             print(mismatch)
@@ -964,7 +974,7 @@ def run(settings: Settings, game: GameProfile | str, *,
                             model_ms=round((t_ctrl - t_model + fov_vision_s) * 1e3, 3),
                             ctrl_ms=round((t_render - t_ctrl - fov_vision_s) * 1e3, 3),
                             frame_ms=round((t_render - t_grab) * 1e3, 3))
-                        if device_hook:
+                        if device_frames:
                             # Frame age at grab and spacing to the frame before.
                             row.update(src_age_ms=_ms(getattr(cap, "frame_age_ms", None)),
                                        src_gap_ms=_ms(getattr(cap, "frame_gap_ms", None)),

@@ -43,6 +43,88 @@ class DeviceCamera:
     fov_deg: float = 60.0
 
 
+@dataclass(frozen=True)
+class DeviceViewSetup:
+    """The device's own view, drawn by the game next to the cab view in every
+    frame (the game's custom multi-monitor mode). The frame is split: the
+    cab view takes the left `cab_width` of it, with the game's UI, and the
+    device view the top `device_height` of the strip to its right. The
+    SimSteer device plugin shows only the cab part, stretched over the
+    window, so the cab view is drawn squeezed with both its angles forced.
+
+    `cab_fov_deg` and `cab_heading_deg` reproduce the cab camera's normal
+    16:9 picture (matched by eye on a Volvo FH, default seat). `offset` moves
+    the device view from the driver's head, in metres: x right, y up, z back;
+    the values put it mid-windscreen in a left-hand-drive cab, and
+    `pitch_deg` levels it, because the cab camera looks slightly down."""
+    cab_width: float = 2 / 3
+    cab_fov_deg: tuple[float, float] = (106.0, 73.4)
+    cab_heading_deg: float = -6.5
+    device_height: float = 0.5
+    offset: tuple[float, float, float] = (0.7, -0.45, -1.5)
+    pitch_deg: float = 6.7
+    fov_deg: tuple[float, float] = (71.0, 43.8)
+
+
+def _view(name: str, x: float, width: float, height: float, offset: tuple[float, float, float],
+          heading: float, pitch: float, fov: tuple[float, float], interior: bool) -> str:
+    return (f"monitor_config : .simsteer.{name} {{\n"
+            f" name: {name}\n"
+            f" normalized_x: {x:.6f}\n normalized_y: 0.000000\n"
+            f" normalized_width: {width:.6f}\n normalized_height: {height:.6f}\n"
+            " horizontal_fov_relative_offset: 0.000000\n vertical_fov_relative_offset: 0.000000\n"
+            f" heading_offset: {heading:.6f}\n pitch_offset: {pitch:.6f}\n roll_offset: 0.000000\n"
+            f" camera_space_offset: ({offset[0]:.6f}, {offset[1]:.6f}, {offset[2]:.6f})\n"
+            f" horizontal_fov_override: {fov[0]:.6f}\n vertical_fov_override: {fov[1]:.6f}\n"
+            " frustum_subrect_x: 0.000000\n frustum_subrect_y: 0.000000\n"
+            " frustum_subrect_width: 1.000000\n frustum_subrect_height: 1.000000\n"
+            f" render_interior: {'true' if interior else 'false'}\n render_exterior: true\n}}\n\n")
+
+
+def views_config(setup: DeviceViewSetup = DeviceViewSetup()) -> str:
+    """The text of `multimon_config.sii` for the cab view plus the device view."""
+    return ("SiiNunit\n{\n"
+            "multimon_config : .simsteer.multimon {\n"
+            # The UI stays on the cab part, or its widgets land in the device's picture.
+            f" normalized_ui_x: 0.000000\n normalized_ui_width: {setup.cab_width:.6f}\n"
+            " monitors: 2\n monitors[0]: .simsteer.cab\n monitors[1]: .simsteer.device\n}\n\n"
+            # The first view is the primary one.
+            + _view("cab", 0.0, setup.cab_width, 1.0, (0.0, 0.0, 0.0), setup.cab_heading_deg, 0.0,
+                    setup.cab_fov_deg, True)
+            + _view("device", setup.cab_width, 1.0 - setup.cab_width, setup.device_height,
+                    setup.offset, 0.0, setup.pitch_deg, setup.fov_deg, False)
+            + "}\n")
+
+
+def write_views(game_dir: Path, setup: DeviceViewSetup = DeviceViewSetup()) -> bool:
+    """Set the game up to draw the device view: write `multimon_config.sii`
+    into the game's documents folder and switch `config.cfg` to the custom
+    multi-monitor mode. Run with the game closed. True when anything changed."""
+    game_dir = Path(game_dir)
+    changed = False
+    target = game_dir / "multimon_config.sii"
+    text = views_config(setup)
+    if not target.exists() or target.read_text(encoding="utf-8") != text:
+        if target.exists():
+            backup = target.with_name(target.name + BACKUP_SUFFIX)
+            if not backup.exists():
+                backup.write_bytes(target.read_bytes())
+        target.write_text(text, encoding="utf-8")
+        changed = True
+    config = game_dir / "config.cfg"
+    old = config.read_text(encoding="utf-8")
+    new, count = re.subn(r'^uset r_multimon_mode "[^"]*"', 'uset r_multimon_mode "4"', old, flags=re.MULTILINE)
+    if count == 0:
+        raise ValueError("config.cfg has no r_multimon_mode")
+    if new != old:
+        backup = config.with_name(config.name + BACKUP_SUFFIX)
+        if not backup.exists():
+            backup.write_text(old, encoding="utf-8")
+        config.write_text(new, encoding="utf-8")
+        changed = True
+    return changed
+
+
 def _manifest() -> str:
     return ("SiiNunit\n{\n"
             "mod_package : .package_name\n{\n"

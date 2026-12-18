@@ -8,6 +8,7 @@
 #include <windows.h>
 #include <d3d11.h>
 #include <dxgi.h>
+#include <dxgi1_3.h>
 #include <string.h>
 #include <stdio.h>
 #include "scssdk_input.h"
@@ -18,7 +19,7 @@
 
 struct Ctl {            // written by SimSteer, read here (except the stats)
     volatile LONG magic;        // 'SSDC'
-    volatile LONG mode;         // 0 pass through, 1 hold device camera, 2 interleave
+    volatile LONG mode;         // 0 pass through, 1 hold device camera, 2 interleave, 3 copy a part of every frame
     volatile LONG period;       // interleave: one device frame every `period` frames (>= 2)
     volatile LONG phase;        // presents between asking for a camera and seeing it; < 0: measure
     volatile LONG show_all;     // 1: also show device frames (debug)
@@ -29,6 +30,10 @@ struct Ctl {            // written by SimSteer, read here (except the stats)
     volatile LONG copy_us;      // stats: time spent in the last frame read-back
     volatile LONG measured;     // stats: measured phase, -1 until known
     volatile LONG late;         // stats: read-backs that had to wait for the GPU
+    // mode 3: the part of the frame that holds the device view, in 1/10000 of its width and height
+    volatile LONG rect_x, rect_y, rect_w, rect_h;
+    // mode 3: the part of the frame, from its top left corner, that goes to the screen (0: all of it)
+    volatile LONG show_w, show_h;
 };
 // `sim_us` and `render_us` are the game's own clocks for the frame, from the telemetry API.
 struct FrameHeader { LONG magic, width, height, stride, seq, cam; LONGLONG qpc, sim_us, render_us; };
@@ -153,10 +158,71 @@ static void signature(ID3D11DeviceContext *ctx, ID3D11Texture2D *back, float out
     ctx->Unmap(g_staging[1], 0);
 }
 
+// Show only the top left `w` x `h` of the frame, stretched over the window (0: all of it).
+// A flip-model swap chain does this itself; the frame stays whole for the copy.
+static UINT g_shown_w, g_shown_h;
+static void show_part(IDXGISwapChain *sc, UINT w, UINT h) {
+    if (w == g_shown_w && h == g_shown_h) return;
+    IDXGISwapChain2 *sc1 = NULL;
+    if (SUCCEEDED(sc->QueryInterface(__uuidof(IDXGISwapChain2), (void **)&sc1))) {
+        DXGI_SWAP_CHAIN_DESC sd;
+        if (w == 0 && SUCCEEDED(sc->GetDesc(&sd))) { if (FAILED(sc1->SetSourceSize(sd.BufferDesc.Width, sd.BufferDesc.Height))) g_ctl->last_error = 8; }
+        else if (w && FAILED(sc1->SetSourceSize(w, h))) g_ctl->last_error = 8;
+        sc1->Release();
+    } else g_ctl->last_error = 8;
+    g_shown_w = w; g_shown_h = h;
+}
+
+// Mode 3: the game draws the device view into a part of every frame (a second
+// view in multimon_config.sii). One frame in `period` has that part copied out;
+// nothing is hidden and no camera is switched, so the game's timing is untouched.
+static HRESULT region_present(IDXGISwapChain *sc, UINT sync, UINT flags, LONG p, LONG period) {
+    g_want = g_selected > 0 ? 0 : -1; g_cal_pos = -1;
+    static bool told;
+    if (!told && g_log) {
+        DXGI_SWAP_CHAIN_DESC sd; char line[160];
+        if (SUCCEEDED(sc->GetDesc(&sd))) {
+            sprintf_s(line, sizeof(line), "simsteer_device: swap chain %ux%u effect %d buffers %u flags 0x%x windowed %d", sd.BufferDesc.Width, sd.BufferDesc.Height, (int)sd.SwapEffect, sd.BufferCount, sd.Flags, (int)sd.Windowed);
+            g_log(SCS_LOG_TYPE_message, line);
+        }
+        told = true;
+    }
+    bool take = p % period == 0;
+    note_present(p, take, false);
+    ID3D11Texture2D *back = NULL; ID3D11Device *dev = NULL; ID3D11DeviceContext *ctx = NULL;
+    if (FAILED(sc->GetBuffer(0, __uuidof(ID3D11Texture2D), (void **)&back))) { g_ctl->last_error = 1; return g_present(sc, sync, flags); }
+    back->GetDevice(&dev); dev->GetImmediateContext(&ctx);
+    D3D11_TEXTURE2D_DESC d; back->GetDesc(&d);
+    if (g_ctl->show_w > 0 && g_ctl->show_h > 0)
+        show_part(sc, (UINT)((LONGLONG)d.Width * g_ctl->show_w / 10000) & ~1u, (UINT)((LONGLONG)d.Height * g_ctl->show_h / 10000) & ~1u);
+    else show_part(sc, 0, 0);
+    D3D11_BOX box; box.front = 0; box.back = 1;
+    box.left = (UINT)((LONGLONG)d.Width * g_ctl->rect_x / 10000); box.top = (UINT)((LONGLONG)d.Height * g_ctl->rect_y / 10000);
+    box.right = box.left + (UINT)((LONGLONG)d.Width * g_ctl->rect_w / 10000); box.bottom = box.top + (UINT)((LONGLONG)d.Height * g_ctl->rect_h / 10000);
+    if (box.right > d.Width || box.bottom > d.Height || box.right <= box.left || box.bottom <= box.top) g_ctl->last_error = 6;
+    else if (d.SampleDesc.Count > 1) g_ctl->last_error = 7;          // a multisampled back buffer needs a resolve first
+    else {
+        D3D11_TEXTURE2D_DESC part = d; part.Width = box.right - box.left; part.Height = box.bottom - box.top;
+        if (ensure_staging(dev, part)) {
+            if (!take) publish(ctx, false);
+            else {
+                if (g_filled >= 0) publish(ctx, true);
+                ctx->CopySubresourceRegion(g_staging[g_next], 0, 0, 0, 0, back, 0, &box);
+                g_staged_sim[g_next] = g_sim_us; g_staged_render[g_next] = g_render_us;
+                g_filled = g_next; g_next ^= 1;
+            }
+        }
+    }
+    ctx->Release(); dev->Release(); back->Release();
+    return g_present(sc, sync, flags);
+}
+
 static HRESULT STDMETHODCALLTYPE hooked_present(IDXGISwapChain *sc, UINT sync, UINT flags) {
     if (!g_ctl || (flags & DXGI_PRESENT_TEST)) return g_present(sc, sync, flags);
     LONG p = InterlockedIncrement(&g_ctl->presents);      // this present finishes frame p
     LONG mode = g_ctl->mode, period = g_ctl->period < 2 ? 2 : g_ctl->period;
+    if (mode == 3) return region_present(sc, sync, flags, p, period);
+    show_part(sc, 0, 0);
     if (mode != 1 && mode != 2) {
         g_want = g_selected > 0 ? 0 : -1; g_cal_pos = -1; g_filled = -1;
         g_history[(p + 1) & 7] = 0;

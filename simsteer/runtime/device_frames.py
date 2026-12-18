@@ -14,7 +14,9 @@ from __future__ import annotations
 import mmap
 import struct
 import time
+from dataclasses import dataclass
 
+import cv2
 import numpy as np
 
 CTL_NAME = "Local\\SimSteerDeviceCtl"
@@ -25,7 +27,7 @@ _HEADER = struct.Struct("<6i3q")
 _MAX_BYTES = 3840 * 2160 * 4
 # DXGI formats whose bytes are R, G, B, A; the rest the game uses are B, G, R, A.
 _RGBA_FORMATS = (27, 28, 29)
-MODE_OFF, MODE_HOLD, MODE_INTERLEAVE = 0, 1, 2
+MODE_OFF, MODE_HOLD, MODE_INTERLEAVE, MODE_VIEW = 0, 1, 2, 3
 
 
 def _qpc() -> tuple[int, callable]:
@@ -54,9 +56,40 @@ MIN_PERIOD, MAX_PERIOD = 2, 8
 HOOK_WARNING = ("The game renders extra frames for the device camera: about a third "
                 "more at 60 FPS (80 rendered to show 60). On a PC that cannot render "
                 "those, the frame rate you see drops.")
+VIEW_WARNING = ("The game draws the road a second time for the device's view in every "
+                "frame. On a PC without that headroom the frame rate drops.")
 RETUNE_S = 2.0
+RETUNE_WINDOWS = 3
 # A frame is late, and the last one goes out again, this many ticks after the last.
 LATE_TICKS = 1.5
+
+
+@dataclass(frozen=True)
+class DeviceView:
+    """The device's own view inside every frame the game draws: a second
+    view next to the cab's, set up in the game's `multimon_config.sii`
+    (`simsteer.games.ets2_device.write_views`). All in fractions of the frame:
+    `rect` is the device view's place (left, top, width, height) and `show`
+    the part from the top left corner that holds the cab view, which the
+    plugin stretches over the window so the screen shows the cab alone.
+    `aspect` is the shape the device view really has; it is drawn squeezed
+    into its place and the frames are stretched back."""
+    rect: tuple[float, float, float, float] = (2 / 3, 0.0, 1 / 3, 0.5)
+    show: tuple[float, float] = (2 / 3, 1.0)
+    aspect: float = 16 / 9
+
+
+def unsqueezed(width: int, height: int, aspect: float) -> tuple[int, int]:
+    """Size with square pixels for a `width` x `height` picture of a view
+    that is `aspect` wide: the short side grows, nothing shrinks."""
+    if width >= height * aspect:
+        return width, round(width / aspect)
+    return round(height * aspect), height
+
+
+def view_period_for(shown_fps: float, target_fps: float) -> int:
+    """Every this-many-th frame gives `target_fps`: every third at 60."""
+    return max(1, min(MAX_PERIOD, round(shown_fps / target_fps)))
 
 
 def period_for(shown_fps: float, target_fps: float) -> int:
@@ -80,9 +113,13 @@ class DeviceFrames:
     `Capture` does for a picture that stopped."""
 
     def __init__(self, period: int | None = None, target_fps: int = 20,
-                 unchanged_ticks: int = 5) -> None:
+                 unchanged_ticks: int = 5, view: DeviceView | None = None) -> None:
+        # With `view` nothing is interleaved: the plugin copies the device's
+        # part out of every `period`-th frame the game shows.
+        self.view = view
+        self._period_for = view_period_for if view else period_for
         self.fixed_period = period
-        self.period = period or period_for(60.0, target_fps)
+        self.period = period or self._period_for(60.0, target_fps)
         self.target_fps = target_fps
         self.tick_s = 1.0 / target_fps
         self.unchanged_ticks = unchanged_ticks
@@ -101,6 +138,7 @@ class DeviceFrames:
         self._unchanged = 0
         self._tuned_at = self._returned_at = 0.0
         self._tuned_presents = 0
+        self._wanted = self._wanted_for = 0
 
     def __enter__(self) -> "DeviceFrames":
         self.start()
@@ -110,14 +148,18 @@ class DeviceFrames:
         self.stop()
 
     def start(self) -> None:
-        self._ctl = mmap.mmap(-1, 48, CTL_NAME)
+        self._ctl = mmap.mmap(-1, 72, CTL_NAME)
         if struct.unpack_from("<i", self._ctl, 0)[0] != CTL_MAGIC:
             self._ctl.close()
             self._ctl = None
             raise RuntimeError("SimSteer device plugin is not loaded in the game")
         self._frames = mmap.mmap(-1, _HEADER.size + _MAX_BYTES, FRAME_NAME)
         # mode, period, phase, show_all
-        struct.pack_into("<4i", self._ctl, 4, MODE_INTERLEAVE, self.period, CAMERA_DELAY, 0)
+        if self.view:
+            struct.pack_into("<6i", self._ctl, 48, *(round(v * 10000) for v in self.view.rect + self.view.show))
+            struct.pack_into("<4i", self._ctl, 4, MODE_VIEW, self.period, CAMERA_DELAY, 0)
+        else:
+            struct.pack_into("<4i", self._ctl, 4, MODE_INTERLEAVE, self.period, CAMERA_DELAY, 0)
         self._tuned_at = time.monotonic()
         self._tuned_presents = self._presents()
 
@@ -132,9 +174,12 @@ class DeviceFrames:
         presents = self._presents()
         rate = (presents - self._tuned_presents) / elapsed
         self._tuned_at, self._tuned_presents = now, presents
-        shown = rate * (self.period - 1) / self.period
-        period = period_for(shown, self.target_fps)
-        if shown > 10 and period != self.period:
+        shown = rate if self.view else rate * (self.period - 1) / self.period
+        period = self._period_for(shown, self.target_fps)
+        # A hitch lowers the rate for one window; only a rate that stays moves the period.
+        self._wanted_for = self._wanted_for + 1 if period == self._wanted else 1
+        self._wanted = period
+        if shown > 10 and period != self.period and self._wanted_for >= RETUNE_WINDOWS:
             self.period = period
             struct.pack_into("<i", self._ctl, 8, period)
 
@@ -160,7 +205,13 @@ class DeviceFrames:
                     self._seq, self._qpc, self._sim_us = seq, qpc, sim_us
                     frame = np.frombuffer(data, np.uint8).reshape(height, stride // 4, 4)
                     order = [2, 1, 0] if fmt in _RGBA_FORMATS else [0, 1, 2]
-                    return np.ascontiguousarray(frame[:, :width, order])
+                    frame = np.ascontiguousarray(frame[:, :width, order])
+                    if self.view:
+                        # The view is drawn squeezed into its part of the frame.
+                        size = unsqueezed(width, height, self.view.aspect)
+                        if size != (width, height):
+                            frame = cv2.resize(frame, size, interpolation=cv2.INTER_LINEAR)
+                    return frame
             time.sleep(0.001)
         return None
 

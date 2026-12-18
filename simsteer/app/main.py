@@ -66,6 +66,12 @@ def _build_parser(game_ids: list[str]) -> argparse.ArgumentParser:
                          "SimSteer device plugin. Off by default. The game "
                          "renders about a third more frames for it (80 to show "
                          "60), so it costs FPS on a PC without that headroom.")
+    ap.add_argument("--device-camera-view", action="store_true",
+                    help="ETS2, experimental: drive on the windscreen device's own "
+                         "view, which the game draws next to the cab view in every "
+                         "frame (set up with the SimSteer device plugin and a "
+                         "multimon_config.sii). Off by default. The game draws the "
+                         "road twice, so it costs FPS on a PC without that headroom.")
     ap.add_argument("--no-tuner", action="store_true",
                     help="don't open the tuner window.")
     ap.add_argument("--max-width", type=int, default=None,
@@ -230,7 +236,8 @@ def _main(args: argparse.Namespace, games: Registry, clip: Path | None) -> int:
                      log_path=args.log_jsonl, log_timing=args.log_timing)
     if clip is None:
         return run(settings, game, ffb_cap=args.ffb_cap,
-                   device_hook=args.device_camera_hook, **loop_args)
+                   device_hook=args.device_camera_hook,
+                   device_view=args.device_camera_view, **loop_args)
 
     from simsteer.runtime.loop import WindowKeys
     from simsteer.runtime.replay import ReplayClock, ReplaySource, ReplayTelemetry
