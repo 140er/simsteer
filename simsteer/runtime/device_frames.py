@@ -87,9 +87,14 @@ def unsqueezed(width: int, height: int, aspect: float) -> tuple[int, int]:
     return round(height * aspect), height
 
 
-def view_period_for(shown_fps: float, target_fps: float) -> int:
-    """Every this-many-th frame gives `target_fps`: every third at 60."""
-    return max(1, min(MAX_PERIOD, round(shown_fps / target_fps)))
+# The game's world moves in steps of this length; the plugin spaces the view's
+# frames by them, so the frame rate does not matter.
+GAME_STEP_HZ = 60
+
+
+def view_steps_for(target_fps: float) -> int:
+    """Game steps between two frames of the device view: 3 for 20 a second."""
+    return max(1, round(GAME_STEP_HZ / target_fps))
 
 
 def period_for(shown_fps: float, target_fps: float) -> int:
@@ -115,11 +120,10 @@ class DeviceFrames:
     def __init__(self, period: int | None = None, target_fps: int = 20,
                  unchanged_ticks: int = 5, view: DeviceView | None = None) -> None:
         # With `view` nothing is interleaved: the plugin copies the device's
-        # part out of every `period`-th frame the game shows.
+        # part out of a frame every `period` steps of the game's clock.
         self.view = view
-        self._period_for = view_period_for if view else period_for
-        self.fixed_period = period
-        self.period = period or self._period_for(60.0, target_fps)
+        self.fixed_period = period or (view_steps_for(target_fps) if view else None)
+        self.period = self.fixed_period or period_for(60.0, target_fps)
         self.target_fps = target_fps
         self.tick_s = 1.0 / target_fps
         self.unchanged_ticks = unchanged_ticks
@@ -174,8 +178,8 @@ class DeviceFrames:
         presents = self._presents()
         rate = (presents - self._tuned_presents) / elapsed
         self._tuned_at, self._tuned_presents = now, presents
-        shown = rate if self.view else rate * (self.period - 1) / self.period
-        period = self._period_for(shown, self.target_fps)
+        shown = rate * (self.period - 1) / self.period
+        period = period_for(shown, self.target_fps)
         # A hitch lowers the rate for one window; only a rate that stays moves the period.
         self._wanted_for = self._wanted_for + 1 if period == self._wanted else 1
         self._wanted = period

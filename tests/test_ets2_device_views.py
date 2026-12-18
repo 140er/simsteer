@@ -3,7 +3,7 @@
 import pytest
 
 from simsteer.games.ets2_device import DeviceViewSetup, views_config, write_views
-from simsteer.runtime.device_frames import DeviceView, unsqueezed, view_period_for
+from simsteer.runtime.device_frames import DeviceFrames, DeviceView, unsqueezed, view_steps_for
 
 
 def test_config_matches_what_the_game_accepted():
@@ -48,9 +48,10 @@ def test_write_views_switches_the_mode_and_keeps_the_originals(tmp_path):
     assert write_views(tmp_path) is False
 
 
-@pytest.mark.parametrize("shown, period", [(60, 3), (57, 3), (120, 6), (30, 2), (144, 7)])
-def test_view_period_keeps_twenty_frames_a_second(shown, period):
-    assert view_period_for(shown, 20) == period
+def test_view_frames_are_three_game_steps_apart_at_any_frame_rate():
+    assert view_steps_for(20) == 3
+    frames = DeviceFrames(view=DeviceView())
+    assert frames.period == 3 and frames.fixed_period == 3
 
 
 def test_view_option_is_off_by_default():

@@ -9,7 +9,21 @@ bumper-camera route (`simsteer/games/ets2_device.py`) stays the default.
 it shows (80 a second to show 60). A PC without that headroom shows
 fewer frames instead.
 
-## How it works
+## Two ways, one kept
+
+**Mode 3, the device view in every frame** (`--device-camera-view`): the
+game draws the device's view itself, as a second view in its custom
+multi-monitor mode (`simsteer.games.ets2_device.write_views`). The plugin
+copies that part out of every third frame and tells the swap chain to show
+only the cab part (`IDXGISwapChain2::SetSourceSize`). Nothing is hidden and
+no camera is switched, so the game's clock is left alone.
+
+**Mode 2, interleaving** (`--device-camera-hook`): one frame in four is
+drawn with the device camera and hidden. It upsets the game's fixed
+1/60 s stepping and is kept only as the record of that experiment. The
+rest of this file describes it.
+
+## How interleaving works
 
 It is an ordinary SCS SDK plugin: the game loads it from
 `bin/win_x64/plugins`, the same way as the telemetry plugin. No injector.

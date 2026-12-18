@@ -174,7 +174,7 @@ static void show_part(IDXGISwapChain *sc, UINT w, UINT h) {
 }
 
 // Mode 3: the game draws the device view into a part of every frame (a second
-// view in multimon_config.sii). One frame in `period` has that part copied out;
+// view in multimon_config.sii). That part is copied out every `period` game steps;
 // nothing is hidden and no camera is switched, so the game's timing is untouched.
 static HRESULT region_present(IDXGISwapChain *sc, UINT sync, UINT flags, LONG p, LONG period) {
     g_want = g_selected > 0 ? 0 : -1; g_cal_pos = -1;
@@ -187,7 +187,17 @@ static HRESULT region_present(IDXGISwapChain *sc, UINT sync, UINT flags, LONG p,
         }
         told = true;
     }
-    bool take = p % period == 0;
+    // `period` counts the game's 1/60 s steps here, not frames: a frame is taken
+    // once the game's clock is that many steps on from the last one taken, so a
+    // dropped or doubled frame does not change the spacing. Without the clock
+    // (or with the game paused) every `period`-th frame is taken instead.
+    static LONGLONG taken_sim, taken_qpc, hz; static LONG since;
+    LARGE_INTEGER now; QueryPerformanceCounter(&now);
+    if (!hz) { LARGE_INTEGER f; QueryPerformanceFrequency(&f); hz = f.QuadPart; }
+    LONGLONG sim = g_sim_us;
+    bool take = sim - taken_sim >= (LONGLONG)period * 16667 - 8000 || sim < taken_sim;
+    if (!take && ++since >= period && (now.QuadPart - taken_qpc) * 1000 / hz > 250) take = true;
+    if (take) { taken_sim = sim; taken_qpc = now.QuadPart; since = 0; }
     note_present(p, take, false);
     ID3D11Texture2D *back = NULL; ID3D11Device *dev = NULL; ID3D11DeviceContext *ctx = NULL;
     if (FAILED(sc->GetBuffer(0, __uuidof(ID3D11Texture2D), (void **)&back))) { g_ctl->last_error = 1; return g_present(sc, sync, flags); }

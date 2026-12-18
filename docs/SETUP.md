@@ -166,7 +166,52 @@ Forza and AC need no plugin (see per-game setup below).
 
 ---
 
+### Device camera view (experimental)
+
+`--device-camera-view` lets SimSteer drive on a fixed camera at the
+windscreen while the screen keeps showing the cab. ETS2 draws that camera
+itself, as a second view in every frame (its custom multi-monitor mode),
+so the game's timing, the cab view and the sound stay as they are.
+
+It is **off by default** and only on while you pass the flag.
+
+> **Warning: it costs frame rate.** The game draws the road twice in every
+> frame. A PC without that headroom drops below its normal frame rate
+> (the test PC went from 60 to about 58 FPS, with more stutter), and
+> SimSteer disengages more often when frames come late. Leave it off on
+> lower-end hardware.
+
+Setup, with the game closed:
+
+1. Put the SimSteer device plugin (`plugins/simsteer_device`) in the game's
+   `bin\win_x64\plugins`.
+2. Run `python -c "from simsteer.games.ets2_device import write_views; write_views(r'%USERPROFILE%\Documents\Euro Truck Simulator 2')"`.
+   It writes `multimon_config.sii` and sets `r_multimon_mode "4"` in
+   `config.cfg`; the originals are kept next to them as `*.simsteer-backup`.
+3. Start the game, stay on the cab camera (1), start SimSteer with the flag
+   and calibrate the camera once with it on.
+
+What it does to the picture: the game draws the cab view into the left two
+thirds of the frame and the device view into the strip beside it; the
+plugin shows only the cab part, stretched over the window. So:
+
+- the cab view is drawn with a third fewer columns than your window has;
+- while SimSteer is not running you see the frame as the game draws it:
+  the cab squeezed on the left, the device view top right;
+- in menus the pointer moves one and a half times as far sideways as the
+  mouse;
+- the device view hangs on the cab camera: another camera (2 to 8), a moved
+  seat or a turned head moves it too. The values are for a left-hand-drive
+  Volvo FH with the default seat.
+
+To undo it, put the two `*.simsteer-backup` files back.
+
 ### Device camera hook (experimental)
+
+This is the older try, kept for the record: it hides one frame in four,
+which upsets the game's timing (uneven motion, changed sound, worse
+driving). Use the device camera view above instead.
+
 
 SimSteer drives on what the screen shows, so while it drives on the
 windscreen device's camera the screen shows that camera and not the cab.
@@ -402,6 +447,7 @@ same as for the exe.
 | `--device {gamepad,wheel}` | gamepad | Output device. gamepad = ViGEm Xbox 360; wheel = vJoy. |
 | `--vjoy-device N` | 1 | vJoy device index when `--device wheel`. |
 | `--ffb-cap PERCENT` | off | With `--device wheel`: pass the game's force feedback to your real wheel while engaged, device gain capped at PERCENT (1 to 15). See [Force feedback pass-through](#force-feedback-pass-through). |
+| `--device-camera-view` | off | **ETS2, experimental.** Drive on the windscreen device's own view, drawn by the game next to the cab view in every frame; the screen keeps the cab. Costs FPS. See [Device camera view](#device-camera-view-experimental). |
 | `--device-camera-hook` | off | **ETS2, experimental.** Keep the cab view on screen and drive on the windscreen device's camera. Costs FPS. See [Device camera hook](#device-camera-hook-experimental). |
 | `--max-width N` | 1600 | Cap overlay window width (px). |
 | `--no-gamepad` | off | Run overlay + model but open no virtual device. Skips ViGEm/vJoy preflight. Dry-run. |
