@@ -176,9 +176,9 @@ so the game's timing, the cab view and the sound stay as they are.
 It is **off by default** and only on while you pass the flag.
 
 > **Warning: it costs frame rate.** The game draws the road twice in every
-> frame. A PC without that headroom drops below its normal frame rate
-> (the test PC went from 60 to about 58 FPS, with more stutter), and
-> SimSteer disengages more often when frames come late. Leave it off on
+> frame. A PC without that headroom drops below its normal frame rate and
+> stutters: the test PC went from 59.6 to 58.5 FPS, and a 60 FPS recording
+> of its screen showed one frame in six repeated. Leave it off on
 > lower-end hardware.
 
 Setup, with the game closed:

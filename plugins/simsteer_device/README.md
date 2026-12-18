@@ -16,7 +16,12 @@ game draws the device's view itself, as a second view in its custom
 multi-monitor mode (`simsteer.games.ets2_device.write_views`). The plugin
 copies that part out of every third frame and tells the swap chain to show
 only the cab part (`IDXGISwapChain2::SetSourceSize`). Nothing is hidden and
-no camera is switched, so the game's clock is left alone.
+no camera is switched. A frame is taken every three 1/60 s steps of the
+game's own clock (from the telemetry API), so the frames SimSteer drives on
+stay 50 ms of game time apart when the game drops or doubles a frame:
+98.1% of them on the test VM, against 97.9% for a screen capture.
+The second view costs frame rate (59.6 to 58.5 FPS there, with repeated
+frames on screen); the sound is unchanged.
 
 **Mode 2, interleaving** (`--device-camera-hook`): one frame in four is
 drawn with the device camera and hidden. It upsets the game's fixed
