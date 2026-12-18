@@ -967,7 +967,8 @@ def run(settings: Settings, game: GameProfile | str, *,
                         if device_hook:
                             # Frame age at grab and spacing to the frame before.
                             row.update(src_age_ms=_ms(getattr(cap, "frame_age_ms", None)),
-                                       src_gap_ms=_ms(getattr(cap, "frame_gap_ms", None)))
+                                       src_gap_ms=_ms(getattr(cap, "frame_gap_ms", None)),
+                                       src_sim_gap_ms=_ms(getattr(cap, "frame_sim_gap_ms", None)))
 
                 if quit_loop:
                     diagnostics.finish(time.perf_counter(), row, log_f)

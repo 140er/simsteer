@@ -11,11 +11,11 @@ elif c == "fps":
     a = stats(m); t = time.time(); time.sleep(float(sys.argv[2])); b = stats(m); dt = time.time() - t
     print({k: round((b[k]-a[k])/dt, 1) for k in ("frames","presents","exported")}, "copy_us", b["copy_us"], "err", b["last_error"], "measured", b["measured"], "late", b["late"]-a["late"])
 elif c == "grab":
-    f = mmap.mmap(-1, 32 + 3840*2160*4, "Local\\SimSteerDeviceFrame")
+    f = mmap.mmap(-1, 48 + 3840*2160*4, "Local\\SimSteerDeviceFrame")
     for _ in range(200):
-        magic, w, h, stride, seq, fmt, qpc = struct.unpack("<6iq", f[:32])
+        magic, w, h, stride, seq, fmt, qpc, sim_us, render_us = struct.unpack("<6i3q", f[:48])
         if seq and not seq & 1:
-            data = f[32:32+stride*h]
+            data = f[48:48+stride*h]
             if struct.unpack("<i", f[16:20])[0] == seq: break
         time.sleep(0.01)
     import numpy as np, cv2

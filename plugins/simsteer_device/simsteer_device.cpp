@@ -11,8 +11,10 @@
 #include <string.h>
 #include <stdio.h>
 #include "scssdk_input.h"
+#include "scssdk_telemetry.h"
 #include "eurotrucks2/scssdk_eut2.h"
 #include "eurotrucks2/scssdk_input_eut2.h"
+#include "eurotrucks2/scssdk_telemetry_eut2.h"
 
 struct Ctl {            // written by SimSteer, read here (except the stats)
     volatile LONG magic;        // 'SSDC'
@@ -28,10 +30,33 @@ struct Ctl {            // written by SimSteer, read here (except the stats)
     volatile LONG measured;     // stats: measured phase, -1 until known
     volatile LONG late;         // stats: read-backs that had to wait for the GPU
 };
-struct FrameHeader { LONG magic, width, height, stride, seq, cam; LONGLONG qpc; };
+// `sim_us` and `render_us` are the game's own clocks for the frame, from the telemetry API.
+struct FrameHeader { LONG magic, width, height, stride, seq, cam; LONGLONG qpc, sim_us, render_us; };
+// One row per Present, in "Local\\SimSteerDeviceTimes": what the game's clocks did around hidden frames.
+struct TimeRow { LONG present, cam, hidden, starts; LONGLONG qpc, sim_us, render_us; };
+struct Times { volatile LONG magic, head; TimeRow rows[8192]; };
 static const LONG MAX_BYTES = 3840 * 2160 * 4;
 
 static Ctl *g_ctl; static FrameHeader *g_frame; static HANDLE g_ctl_map, g_frame_map;
+static Times *g_times; static HANDLE g_times_map;
+static volatile LONGLONG g_sim_us, g_render_us;   // of the frame being built
+static volatile LONG g_starts;                    // frame starts since the last Present
+static LONGLONG g_staged_sim[2], g_staged_render[2];
+
+static void note_present(LONG p, int cam, bool hidden) {
+    if (!g_times) return;
+    TimeRow &r = g_times->rows[g_times->head & 8191];
+    LARGE_INTEGER t; QueryPerformanceCounter(&t);
+    r.present = p; r.cam = cam; r.hidden = hidden; r.starts = InterlockedExchange(&g_starts, 0);
+    r.qpc = t.QuadPart; r.sim_us = g_sim_us; r.render_us = g_render_us;
+    InterlockedIncrement(&g_times->head);
+}
+
+SCSAPI_VOID frame_start(const scs_event_t, const void *const info, const scs_context_t) {
+    const scs_telemetry_frame_start_t *const f = static_cast<const scs_telemetry_frame_start_t *>(info);
+    g_sim_us = (LONGLONG)f->simulation_time; g_render_us = (LONGLONG)f->render_time;
+    InterlockedIncrement(&g_starts);
+}
 static scs_log_t g_log;
 static LONG g_frame_no;                    // rendering frame index
 static int g_selected = -1;                // 0 cab, 1 device, as last requested
@@ -99,6 +124,7 @@ static bool publish(ID3D11DeviceContext *ctx, bool wait) {
         memcpy((char *)(g_frame + 1), m.pData, bytes);
         g_frame->width = g_desc.Width; g_frame->height = g_desc.Height; g_frame->stride = m.RowPitch;
         g_frame->cam = (LONG)g_desc.Format; QueryPerformanceCounter(&t1); g_frame->qpc = t1.QuadPart;
+        g_frame->sim_us = g_staged_sim[g_filled]; g_frame->render_us = g_staged_render[g_filled];
         g_frame->seq += 1;                                   // even: complete
         InterlockedIncrement(&g_ctl->exported);
         QueryPerformanceFrequency(&fq); g_ctl->copy_us = (LONG)((t1.QuadPart - t0.QuadPart) * 1000000 / fq.QuadPart);
@@ -134,6 +160,7 @@ static HRESULT STDMETHODCALLTYPE hooked_present(IDXGISwapChain *sc, UINT sync, U
     if (mode != 1 && mode != 2) {
         g_want = g_selected > 0 ? 0 : -1; g_cal_pos = -1; g_filled = -1;
         g_history[(p + 1) & 7] = 0;
+        note_present(p, 0, false);
         return g_present(sc, sync, flags);
     }
     ID3D11Texture2D *back = NULL; ID3D11Device *dev = NULL; ID3D11DeviceContext *ctx = NULL;
@@ -166,9 +193,11 @@ static HRESULT STDMETHODCALLTYPE hooked_present(IDXGISwapChain *sc, UINT sync, U
             int next = mode == 1 ? 1 : ((p + 1) % period == 0);
             g_history[(p + 1) & 7] = next;
             g_want = next;
+            note_present(p, cam, cam == 1 && mode == 2 && !g_ctl->show_all);
             if (cam == 1) {
                 if (g_filled >= 0) publish(ctx, true);    // the previous one must go first
                 copy_back(ctx, back, g_staging[g_next]);
+                g_staged_sim[g_next] = g_sim_us; g_staged_render[g_next] = g_render_us;
                 g_filled = g_next; g_next ^= 1;
                 hide = mode == 2 && !g_ctl->show_all;     // keep the cab on screen
             } else publish(ctx, false);
@@ -206,6 +235,9 @@ SCSAPI_RESULT scs_input_init(const scs_u32_t version, const scs_input_init_param
     g_frame_map = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, sizeof(FrameHeader) + MAX_BYTES, "Local\\SimSteerDeviceFrame");
     g_ctl = g_ctl_map ? (Ctl *)MapViewOfFile(g_ctl_map, FILE_MAP_ALL_ACCESS, 0, 0, 0) : NULL;
     g_frame = g_frame_map ? (FrameHeader *)MapViewOfFile(g_frame_map, FILE_MAP_ALL_ACCESS, 0, 0, 0) : NULL;
+    g_times_map = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, sizeof(Times), "Local\\SimSteerDeviceTimes");
+    g_times = g_times_map ? (Times *)MapViewOfFile(g_times_map, FILE_MAP_ALL_ACCESS, 0, 0, 0) : NULL;
+    if (g_times) g_times->magic = 0x54445353;
     if (!g_ctl || !g_frame) { g_log(SCS_LOG_TYPE_error, "simsteer_device: no shared memory"); return SCS_RESULT_generic_error; }
     g_ctl->magic = 0x43445353; g_frame->magic = 0x46445353; g_ctl->measured = -1;
     static const scs_input_device_input_t inputs[] = {
@@ -223,5 +255,14 @@ SCSAPI_VOID scs_input_shutdown(void) {
     if (g_slot && g_present) { DWORD old; VirtualProtect(g_slot, sizeof(void *), PAGE_READWRITE, &old); *g_slot = (void *)g_present; VirtualProtect(g_slot, sizeof(void *), old, &old); }
     for (int i = 0; i < 2; i++) if (g_staging[i]) { g_staging[i]->Release(); g_staging[i] = NULL; }
 }
+
+// The telemetry API, only for the game's clocks at each frame start.
+SCSAPI_RESULT scs_telemetry_init(const scs_u32_t version, const scs_telemetry_init_params_t *const params) {
+    if (version != SCS_TELEMETRY_VERSION_1_01) return SCS_RESULT_unsupported;
+    const scs_telemetry_init_params_v101_t *const p = static_cast<const scs_telemetry_init_params_v101_t *>(params);
+    return p->register_for_event(SCS_TELEMETRY_EVENT_frame_start, frame_start, NULL);
+}
+
+SCSAPI_VOID scs_telemetry_shutdown(void) {}
 
 BOOL APIENTRY DllMain(HMODULE, DWORD, LPVOID) { return TRUE; }

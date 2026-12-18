@@ -64,3 +64,21 @@ MSVC: `cl /O2 /MT /EHs-c- /GR- /I <scs_sdk>/include /LD simsteer_device.cpp
 
 `devctl.py set <mode> <period> <phase> <show_all>`, `stats`, `fps <s>`,
 `grab <png>` (run in the game's desktop session).
+
+## The game's clock around the hidden frame (measured 18 Dec 2026)
+
+The plugin also registers with the telemetry API for the game's simulation
+and render time at each frame start. Every device frame carries them in its
+header, and `Local\\SimSteerDeviceTimes` keeps one row per `Present`
+(`times.py` in the test rig dumps it).
+
+The game's world moves in steps of 1/60 s. Without the hook every shown
+frame is one step on (97.9%), and a 20 Hz screen capture sees frames three
+steps apart (95.3%). With the hook, four frames go into three refreshes and
+the steps fall on them unevenly: device frames are three steps apart only
+84.6% of the time (two steps 12.2%), 15.9% of shown frames repeat the
+frame before and 12.7% jump two steps, and the game's clock runs at 0.967
+of real time. Turning the game's own vsync off, or holding the shown
+frames one refresh apart from inside `Present`, did not change that.
+This is why the hook drives worse than the plain bumper camera, and it is
+not solved.

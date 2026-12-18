@@ -20,7 +20,8 @@ import numpy as np
 CTL_NAME = "Local\\SimSteerDeviceCtl"
 FRAME_NAME = "Local\\SimSteerDeviceFrame"
 CTL_MAGIC = 0x43445353
-_HEADER = struct.Struct("<6iq")         # magic, width, height, stride, seq, format, qpc
+# magic, width, height, stride, seq, format, qpc, and the game's simulation and render time (us)
+_HEADER = struct.Struct("<6i3q")
 _MAX_BYTES = 3840 * 2160 * 4
 # DXGI formats whose bytes are R, G, B, A; the rest the game uses are B, G, R, A.
 _RGBA_FORMATS = (27, 28, 29)
@@ -90,9 +91,12 @@ class DeviceFrames:
         # ms between it and the frame before. None for a repeated frame.
         self.frame_age_ms: float | None = None
         self.frame_gap_ms: float | None = None
+        # Game time between it and the frame before, by the game's own clock.
+        self.frame_sim_gap_ms: float | None = None
         self._ctl = self._frames = None
         self._seq = 0
         self._qpc = self._last_qpc = 0
+        self._sim_us = self._last_sim_us = 0
         self._last = None
         self._unchanged = 0
         self._tuned_at = self._returned_at = 0.0
@@ -146,14 +150,14 @@ class DeviceFrames:
     def _read(self) -> np.ndarray | None:
         """The newest complete frame if it is one not returned before."""
         for _ in range(3):
-            _, width, height, stride, seq, fmt, qpc = _HEADER.unpack_from(self._frames, 0)
+            _, width, height, stride, seq, fmt, qpc, sim_us, _ = _HEADER.unpack_from(self._frames, 0)
             if seq == self._seq or width <= 0 or height <= 0:
                 return None
             if not seq & 1:
                 data = self._frames[_HEADER.size:_HEADER.size + stride * height]
                 # The plugin makes `seq` odd while it writes; a change means a torn read.
                 if struct.unpack_from("<i", self._frames, 16)[0] == seq:
-                    self._seq, self._qpc = seq, qpc
+                    self._seq, self._qpc, self._sim_us = seq, qpc, sim_us
                     frame = np.frombuffer(data, np.uint8).reshape(height, stride // 4, 4)
                     order = [2, 1, 0] if fmt in _RGBA_FORMATS else [0, 1, 2]
                     return np.ascontiguousarray(frame[:, :width, order])
@@ -173,13 +177,14 @@ class DeviceFrames:
         self._retune(self._returned_at)
         if frame is None:
             self._unchanged += 1
-            self.frame_age_ms = self.frame_gap_ms = None
+            self.frame_age_ms = self.frame_gap_ms = self.frame_sim_gap_ms = None
             if self._last is None or self._unchanged >= self.unchanged_ticks:
                 return None
             return self._last
         ticks_per_ms = _QPC_HZ / 1e3
         self.frame_age_ms = (_qpc_now() - self._qpc) / ticks_per_ms
         self.frame_gap_ms = (self._qpc - self._last_qpc) / ticks_per_ms if self._last_qpc else None
-        self._last_qpc = self._qpc
+        self.frame_sim_gap_ms = (self._sim_us - self._last_sim_us) / 1e3 if self._last_sim_us else None
+        self._last_qpc, self._last_sim_us = self._qpc, self._sim_us
         self._last, self._unchanged = frame, 0
         return frame
