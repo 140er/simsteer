@@ -166,10 +166,11 @@ so leave this off unless you're scripting).
 
 Set a route in the game (a job, or a click on the world map) and engage.
 SimSteer reads that route from the game and follows it: it moves toward
-the exit side before an exit or fork, takes the exit lane, slows down for
-the bends and turns of the route, and shows the next maneuver on the HUD
-(`→ exit right 420 m`). There is nothing to install or set up. Turn it
-off with `"navigate": false` in `settings.json`. How it works, and what it
+the exit side before an exit or fork, takes the exit lane, and shows the
+next maneuver on the HUD (`→ exit right 420 m`). There is nothing to
+install or set up. Turn it off with `"navigate": false` in
+`settings.json`. `"navigate_speed": true` also slows down for the bends
+and turns of the route (off by default). How it works, and what it
 cannot do yet: [docs/NAVIGATE.md](docs/NAVIGATE.md).
 
 ### Active steering probing

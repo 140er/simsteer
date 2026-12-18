@@ -377,8 +377,16 @@ def test_route_steering_only_acts_around_a_turn():
     assert "TURN 100%" in nav.hud_line()
 
 
-def test_route_speed_cap_slows_for_the_turn_but_keeps_rolling():
+def test_route_speed_cap_is_off_unless_asked_for():
     nav = RouteNavigator()
+    nav.set_route(1, turn_route(), "ok")
+    nav.tick((2.0, -203.0, *NORTH), 8.0, 0.0, (False, False), 2.5)
+    assert nav.active and nav.speed_cap == math.inf
+    assert "cap" not in nav.hud_line()
+
+
+def test_route_speed_cap_slows_for_the_turn_but_keeps_rolling():
+    nav = RouteNavigator(limit_speed=True)
     nav.set_route(1, turn_route(), "ok")
     nav.tick((2.0, -20.0, *NORTH), 20.0, 0.0, (False, False), 2.5)
     far = nav.speed_cap

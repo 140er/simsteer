@@ -221,7 +221,7 @@ def run(settings: Settings, game: GameProfile | str, *,
     tel = make_telemetry()
     manual = ManualInputs()
     nav = NavManager()
-    route_nav = RouteNavigator()
+    route_nav = RouteNavigator(limit_speed=settings.navigate_speed)
     lanes_seen = (False, False)
     route_source = None
     # ETS2 only: the route layout is not tested on ATS.

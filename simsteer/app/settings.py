@@ -102,9 +102,12 @@ class Settings:
     # it writes a file after every session.
     trip_report: bool = False
     # Follow the route set in the game (ETS2): lane changes toward exits
-    # and a speed cap for the road ahead. Default ON; it only acts while
-    # a route is set and SimSteer is engaged.
+    # and the next maneuver on the HUD. Default ON; it only acts while a
+    # route is set and SimSteer is engaged.
     navigate: bool = True
+    # Cap the speed for the bends of the route ahead. Default OFF: not
+    # yet driven through SimSteer's own pedals in the game.
+    navigate_speed: bool = False
     # Steer junction turns along the route. Default OFF: in the one turn
     # driven so far the truck ran wide (see docs/NAVIGATE.md).
     navigate_turns: bool = False

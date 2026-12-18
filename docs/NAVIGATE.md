@@ -73,9 +73,9 @@ Plain geometry, no game access, tested on a route recorded from the game.
 - **A lane that leaves the road.** Where the road carries on but its outer
   lane turns into an exit ("keep left"), move one lane over, only from that
   lane.
-- **Speed.** The route's curvature ahead caps the target speed
-  (`v² κ ≤ 2 m/s²`, braking at 1.2 m/s², never under 11 km/h), on top of what
-  the model plans.
+- **Speed.** With `"navigate_speed": true` the route's curvature ahead caps
+  the target speed (`v² κ ≤ 2 m/s²`, braking at 1.2 m/s², never under
+  11 km/h), on top of what the model plans. Off by default, see "Status".
 - **Turns.** The model does not turn at a junction by itself. With
   `"navigate_turns": true` SimSteer steers a junction turn along the route's
   curve, in the lane it was in, and hands back to the model after it. Off by
@@ -84,7 +84,9 @@ Plain geometry, no game access, tested on a route recorded from the game.
   the route cannot be read; the manual queue line when there is no route.
 - **Manual wins.** A manual lane change (NumPad 4/6) or steering override
   goes before navigation. Navigation only acts while SimSteer is engaged.
-- Setting `navigate` (default on) turns the automatic part off.
+- Setting `navigate` (default on) turns the automatic part off;
+  `navigate_speed` and `navigate_turns` (both default off) add the speed cap
+  and turn steering.
 
 ## Status
 
@@ -102,7 +104,7 @@ navigation. Logs and the video are private, see the pull request.
 | splits and lane drops from 6.8 to 9.0 km | followed |
 | exit right 280 m after a "keep left" (9.3 km) | **missed**: no room for two lane changes; the game re-routed |
 | junction turn, route steering (once) | **failed**: the truck came in at 25 km/h and ran wide. Off by default |
-| speed cap | followed by the test rig's pedals, not by SimSteer's own (see below) |
+| speed cap | followed by the test rig's pedals, not by SimSteer's own (see below). Off by default |
 
 Not done, known gaps:
 

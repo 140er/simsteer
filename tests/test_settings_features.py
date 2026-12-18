@@ -18,6 +18,7 @@ NEW_DEFAULTS = {
     "moment_clip": False,
     "trip_report": False,
     "navigate": True,
+    "navigate_speed": False,
     "navigate_turns": False,
 }
 

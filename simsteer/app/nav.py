@@ -138,7 +138,8 @@ class RouteNavigator:
     """Follows the game's route: which maneuver is next, the lane-change
     request toward it and the speed the road ahead allows."""
 
-    def __init__(self) -> None:
+    def __init__(self, limit_speed: bool = False) -> None:
+        self.limit_speed = limit_speed    # cap the speed for the route's bends
         self._generation: int | None = None
         self.guide: RouteGuide | None = None
         self.source_status = "no route"
@@ -186,8 +187,9 @@ class RouteNavigator:
             self._request = self._turn = None
             return None
         self.position = pos
-        self.speed_cap = max(ROUTE_MIN_SPEED_MPS, self.guide.speed_cap(
-            pos.s, ROUTE_LAT_ACCEL_MPS2, ROUTE_DECEL_MPS2, ROUTE_SPEED_HORIZON_M))
+        if self.limit_speed:
+            self.speed_cap = max(ROUTE_MIN_SPEED_MPS, self.guide.speed_cap(
+                pos.s, ROUTE_LAT_ACCEL_MPS2, ROUTE_DECEL_MPS2, ROUTE_SPEED_HORIZON_M))
         self._steer_turn(pose, pos, v_ego)
         m = self.guide.next_maneuver(pos.s)
         if m is not None:
