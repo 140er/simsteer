@@ -23,6 +23,7 @@ import time
 from collections.abc import Callable
 
 from simsteer.core.route import LINK_PREFAB, RouteNode
+from simsteer.games.processes import windows_process_id
 
 PROCESS_NAMES = ("eurotrucks2.exe", "amtrucks.exe")
 
@@ -131,41 +132,6 @@ class ProcessMemory:
         if self._handle:
             self._k32.CloseHandle(self._handle)
             self._handle = None
-
-
-def find_game_pid() -> int | None:
-    if sys.platform != "win32":
-        return None
-    import ctypes
-    from ctypes import wintypes
-
-    class PROCESSENTRY32W(ctypes.Structure):
-        _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD),
-                    ("th32ProcessID", wintypes.DWORD), ("th32DefaultHeapID", ctypes.c_size_t),
-                    ("th32ModuleID", wintypes.DWORD), ("cntThreads", wintypes.DWORD),
-                    ("th32ParentProcessID", wintypes.DWORD), ("pcPriClassBase", wintypes.LONG),
-                    ("dwFlags", wintypes.DWORD), ("szExeFile", wintypes.WCHAR * 260)]
-
-    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    k32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
-    k32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
-    k32.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
-    k32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
-    k32.CloseHandle.argtypes = [wintypes.HANDLE]
-    snap = k32.CreateToolhelp32Snapshot(0x2, 0)
-    if snap is None or snap == wintypes.HANDLE(-1).value:
-        return None
-    try:
-        entry = PROCESSENTRY32W()
-        entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
-        ok = k32.Process32FirstW(snap, ctypes.byref(entry))
-        while ok:
-            if entry.szExeFile.lower() in PROCESS_NAMES:
-                return int(entry.th32ProcessID)
-            ok = k32.Process32NextW(snap, ctypes.byref(entry))
-    finally:
-        k32.CloseHandle(snap)
-    return None
 
 
 class RouteReader:
@@ -332,7 +298,7 @@ class Ets2Route:
 
     @staticmethod
     def _open_game() -> ProcessMemory | None:
-        pid = find_game_pid()
+        pid = windows_process_id(PROCESS_NAMES)
         return ProcessMemory(pid) if pid is not None else None
 
     def start(self) -> None:
@@ -377,7 +343,9 @@ class Ets2Route:
                     continue
                 # The game rebuilds the list when the route changes and
                 # shortens it as nodes are passed: both need a new read.
-                mark = where + (memory.read(where[0], ITEM_SIZE),)
+                # The first and last items tell one list from another.
+                mark = where + (memory.read(where[0], ITEM_SIZE), memory.read(
+                    where[0] + (where[1] - 1) * ITEM_SIZE, ITEM_SIZE))
                 if mark == seen:
                     continue
                 nodes = reader.read_nodes(*where)
@@ -390,6 +358,8 @@ class Ets2Route:
                 self._publish(None, f"route unavailable: {e}")
                 self._stop.wait(5.0)
             except OSError as e:
+                if memory is not None:
+                    memory.close()
                 memory = None
                 self._publish(None, f"route unavailable: {e}")
                 self._stop.wait(5.0)

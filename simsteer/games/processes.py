@@ -1,4 +1,5 @@
-"""Names of the running processes, lowercased, for `--game auto`."""
+"""Names of the running processes, lowercased, for `--game auto`, and
+the process ID behind a name on Windows."""
 
 from __future__ import annotations
 
@@ -8,11 +9,20 @@ import sys
 
 def running_process_names() -> set[str]:
     if sys.platform == "win32":
-        return _windows()
+        return set(_windows())
     return _proc()
 
 
-def _windows() -> set[str]:
+def windows_process_id(names: tuple[str, ...]) -> int | None:
+    """ID of the first running process with one of these (lowercase)
+    executable names. Windows only; None elsewhere or when none runs."""
+    if sys.platform != "win32":
+        return None
+    running = _windows()
+    return next((running[name] for name in names if name in running), None)
+
+
+def _windows() -> dict[str, int]:
     import ctypes
     from ctypes import wintypes
 
@@ -38,14 +48,14 @@ def _windows() -> set[str]:
 
     snap = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
     if snap is None or snap == wintypes.HANDLE(-1).value:
-        return set()
-    names: set[str] = set()
+        return {}
+    names: dict[str, int] = {}
     try:
         entry = PROCESSENTRY32W()
         entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
         ok = kernel32.Process32FirstW(snap, ctypes.byref(entry))
         while ok:
-            names.add(entry.szExeFile.lower())
+            names.setdefault(entry.szExeFile.lower(), int(entry.th32ProcessID))
             ok = kernel32.Process32NextW(snap, ctypes.byref(entry))
     finally:
         kernel32.CloseHandle(snap)
