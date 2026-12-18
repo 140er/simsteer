@@ -41,8 +41,7 @@ struct FrameHeader { LONG magic, width, height, stride, seq, cam; LONGLONG qpc, 
 // `hook_us`: this plugin's own work before the real Present; `present_us`: how long the real Present took;
 // `refreshes`/`shown`: DXGI's count of display refreshes and of presents that reached the screen;
 // `start_qpc`: when the game started building the frame.
-// `gpu_us`: how long the GPU spent on this frame, from its first command to its last (0 until known).
-struct TimeRow { LONG present, cam, hidden, starts, hook_us, present_us, refreshes, shown; LONGLONG qpc, sim_us, render_us, start_qpc; LONG gpu_us, spare; };
+struct TimeRow { LONG present, cam, hidden, starts, hook_us, present_us, refreshes, shown; LONGLONG qpc, sim_us, render_us, start_qpc; LONG spare[2]; };
 struct Times { volatile LONG magic, head; TimeRow rows[8192]; };
 static const LONG MAX_BYTES = 3840 * 2160 * 4;
 
@@ -60,7 +59,7 @@ static void note_present(LONG p, int cam, bool hidden) {
     LARGE_INTEGER t; QueryPerformanceCounter(&t);
     r.present = p; r.cam = cam; r.hidden = hidden; r.starts = InterlockedExchange(&g_starts, 0);
     r.qpc = t.QuadPart; r.sim_us = g_sim_us; r.render_us = g_render_us; r.start_qpc = g_start_qpc;
-    r.hook_us = r.present_us = r.refreshes = r.shown = r.gpu_us = r.spare = 0;
+    r.hook_us = r.present_us = r.refreshes = r.shown = r.spare[0] = r.spare[1] = 0;
     g_row = &r;
     InterlockedIncrement(&g_times->head);
 }
@@ -168,56 +167,10 @@ static void signature(ID3D11DeviceContext *ctx, ID3D11Texture2D *back, float out
     ctx->Unmap(g_staging[1], 0);
 }
 
-// GPU time per frame, for measuring (ctl.show_all bit 2): a timestamp query at the
-// end of each frame's commands and one right after Present, so the span between
-// "after Present n-1" and "end of frame n" is what the GPU spent on frame n.
-static ID3D11Query *g_q_end[8], *g_q_begin[8], *g_q_disjoint; static TimeRow *g_q_row[8];
-static UINT64 g_gpu_hz, g_q_begun[8]; static LONG g_q_n; static bool g_q_open;
-static void gpu_marks(IDXGISwapChain *sc, TimeRow *r, bool after) {
-    ID3D11Device *dev = NULL; ID3D11DeviceContext *ctx = NULL;
-    if (FAILED(sc->GetDevice(__uuidof(ID3D11Device), (void **)&dev))) return;
-    dev->GetImmediateContext(&ctx);
-    if (!g_q_disjoint) {
-        D3D11_QUERY_DESC qd; qd.MiscFlags = 0; qd.Query = D3D11_QUERY_TIMESTAMP_DISJOINT; dev->CreateQuery(&qd, &g_q_disjoint);
-        qd.Query = D3D11_QUERY_TIMESTAMP;
-        for (int i = 0; i < 8; i++) { dev->CreateQuery(&qd, &g_q_end[i]); dev->CreateQuery(&qd, &g_q_begin[i]); }
-    }
-    if (g_q_disjoint && g_q_end[7] && g_q_begin[7]) {
-        int i = g_q_n & 7;
-        if (!after) {
-            // Read the oldest pair back first: its slot is about to be reused.
-            UINT64 end = 0;
-            if (g_q_row[i] && g_gpu_hz && g_q_begun[i] && ctx->GetData(g_q_end[i], &end, sizeof(end), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK && end > g_q_begun[i])
-                g_q_row[i]->gpu_us = (LONG)((end - g_q_begun[i]) * 1000000 / g_gpu_hz);
-            if (!g_q_open) { ctx->Begin(g_q_disjoint); g_q_open = true; }
-            ctx->End(g_q_end[i]); g_q_row[i] = r;
-            // The begin mark of this frame was set after the Present before it.
-            int prev = (g_q_n - 1) & 7; UINT64 begun = 0;
-            g_q_begun[i] = ctx->GetData(g_q_begin[prev], &begun, sizeof(begun), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK ? begun : 0;
-        } else {
-            ctx->End(g_q_begin[i]);
-            // Now and then: the GPU clock's rate. Its answer comes some frames later.
-            static bool asked;
-            if (!asked && (g_q_n & 63) == 63) { ctx->End(g_q_disjoint); asked = true; }
-            else if (asked) {
-                D3D11_QUERY_DATA_TIMESTAMP_DISJOINT dj;
-                if (ctx->GetData(g_q_disjoint, &dj, sizeof(dj), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK) {
-                    if (!dj.Disjoint) g_gpu_hz = dj.Frequency;
-                    asked = false; g_q_open = false;
-                }
-            }
-            g_q_n++;
-        }
-    }
-    ctx->Release(); dev->Release();
-}
-
 // The real Present, timed, with DXGI's own count of what reached the screen.
 static HRESULT timed_present(IDXGISwapChain *sc, UINT sync, UINT flags) {
     TimeRow *r = g_row; g_row = NULL;
     if (!r) return g_present(sc, sync, flags);
-    bool gpu = g_ctl && (g_ctl->show_all & 4);
-    if (gpu) gpu_marks(sc, r, false);
     static LONGLONG hz; LARGE_INTEGER a, b;
     if (!hz) { QueryPerformanceFrequency(&a); hz = a.QuadPart; }
     QueryPerformanceCounter(&a);
@@ -225,7 +178,6 @@ static HRESULT timed_present(IDXGISwapChain *sc, UINT sync, UINT flags) {
     HRESULT hr = g_present(sc, sync, flags);
     QueryPerformanceCounter(&b);
     r->present_us = (LONG)((b.QuadPart - a.QuadPart) * 1000000 / hz);
-    if (gpu) gpu_marks(sc, r, true);
     DXGI_FRAME_STATISTICS fs;
     if (SUCCEEDED(sc->GetFrameStatistics(&fs))) { r->refreshes = (LONG)fs.PresentRefreshCount; r->shown = (LONG)fs.PresentCount; }
     return hr;

@@ -20,8 +20,17 @@ no camera is switched. A frame is taken every three 1/60 s steps of the
 game's own clock (from the telemetry API), so the frames SimSteer drives on
 stay 50 ms of game time apart when the game drops or doubles a frame:
 98.1% of them on the test VM, against 97.9% for a screen capture.
-The second view costs frame rate (59.6 to 58.5 FPS there, with repeated
-frames on screen); the sound is unchanged.
+The read-back never waits for the GPU (three staging textures), and the
+plugin's own work is 0.2 ms at the 99th percentile. The sound is unchanged.
+
+The cost is the game's: with the second view its own work per frame, from
+one `Present` returning to the next being called, went from 8.6 to 12.9 ms
+at motorway speed on the test VM, and 12.9% of frames took longer than one
+refresh (1.3% without). Rendering at half scale, switching the mirrors off
+or raising the game's priority changed nothing, so it is processor work per
+view, which a plugin cannot take away. `Local\\SimSteerDeviceTimes` logs it
+per `Present`: this plugin's work, the time inside `Present`, the frame's
+start, and DXGI's count of refreshes and presents.
 
 **Mode 2, interleaving** (`--device-camera-hook`): one frame in four is
 drawn with the device camera and hidden. It upsets the game's fixed

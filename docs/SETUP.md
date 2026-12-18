@@ -176,10 +176,13 @@ so the game's timing, the cab view and the sound stay as they are.
 It is **off by default** and only on while you pass the flag.
 
 > **Warning: it costs frame rate.** The game draws the road twice in every
-> frame. A PC without that headroom drops below its normal frame rate and
-> stutters: the test PC went from 59.6 to 58.5 FPS, and a 60 FPS recording
-> of its screen showed one frame in six repeated. Leave it off on
-> lower-end hardware.
+> frame, and that is work for the processor, not the graphics card: on the
+> test PC the game's own work per frame went from 8.6 to 12.9 ms at
+> motorway speed, with 16.7 ms to spare at 60 FPS. One frame in eight came
+> late there, the frame rate fell from 58.5 to 57.3 FPS and a 60 FPS
+> recording of the screen showed 13% repeated frames against 2%. Lower
+> resolution or mirror settings do not help. Leave it off unless the game
+> holds your monitor's rate with a third of the frame time to spare.
 
 Setup, with the game closed:
 
