@@ -152,7 +152,7 @@ so leave this off unless you're scripting).
 |---|---|
 | `INSERT` | Engage / disengage (global — works while the game is focused) |
 | `NumPad 4 / 6` | Lane change LEFT / RIGHT (global) |
-| `PgUp / PgDn` | NAV: queue LEFT / RIGHT maneuver (global) |
+| `PgUp / PgDn` | NAV: queue LEFT / RIGHT maneuver by hand (global) |
 | `End` | NAV: clear queue (global) |
 | `Q` | Quit (overlay window) |
 | `R` | Recalibrate: wipes the camera pose and steering fit and restarts calibration at FOV. Force-disengages first. (overlay) |
@@ -161,6 +161,16 @@ so leave this off unless you're scripting).
 | `M` | Mirror road overlay (also steering without wheel telemetry); only while disengaged |
 | `[` `]` `,` `.` `;` `'` | Manual calibration tweaks (overlay) |
 | `1`-`0` | Wiggle controller inputs for ETS2 binding (overlay, while disengaged) |
+
+### Navigation (ETS2)
+
+Set a route in the game (a job, or a click on the world map) and engage.
+SimSteer reads that route from the game and follows it: it moves toward
+the exit side before an exit or fork, takes the exit lane, slows down for
+the bends and turns of the route, and shows the next maneuver on the HUD
+(`→ exit right 420 m`). There is nothing to install or set up. Turn it
+off with `"navigate": false` in `settings.json`. How it works, and what it
+cannot do yet: [docs/NAVIGATE.md](docs/NAVIGATE.md).
 
 ### Active steering probing
 
