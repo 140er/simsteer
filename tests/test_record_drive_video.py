@@ -178,7 +178,7 @@ def _picture(dark_low_mid: bool, seed: int = 0):
     """A 1280x708 game picture: grey road, or the dark dash and wheel in the lower centre."""
     rng = np.random.default_rng(seed)
     img = np.full((708, 1280, 3), 128, np.uint8)
-    img[:300] = (200, 170, 120)
+    img[:300] = (25, 25, 25) if dark_low_mid else (200, 170, 120)    # roof and windscreen frame, or sky
     img[300:440, ::2] = 90 + (seed * 37) % 80    # the road markings move between pictures
     img += rng.integers(0, 3, img.shape, dtype=np.uint8)
     if dark_low_mid:
@@ -190,6 +190,15 @@ def test_the_cab_and_the_device_camera_are_told_apart_by_the_dash():
     assert rec.classify_camera(rec.cab_fraction(_picture(True))) == "cab"
     assert rec.classify_camera(rec.cab_fraction(_picture(False))) == "device"
     assert rec.classify_camera(0.17) == "unclear"
+
+
+def test_a_tunnel_or_a_shadow_on_the_device_camera_is_not_taken_for_the_cab():
+    tunnel = _picture(False)
+    tunnel[:300] = 20                   # dark ceiling, bright road
+    shadow = _picture(False)
+    shadow[440:690, 380:900] = 25       # dark road under a bridge, sky above
+    assert rec.classify_camera(rec.cab_fraction(tunnel)) == "device"
+    assert rec.classify_camera(rec.cab_fraction(shadow)) == "device"
 
 
 def _rows(seconds=40, kph=55.0, ratio=1.0, fault=None, stall_from=None):

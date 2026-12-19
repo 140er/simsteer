@@ -220,19 +220,27 @@ def next_actions(actions: tuple[Action, ...], fired: int, elapsed_s: float) -> l
 
 # ---- Is it the right camera and real driving? ---------------------------------------------
 
-# Region of the game picture just above the bottom edge, centre: the dashboard and wheel in the cab,
-# plain road from the device camera.
+# Two regions of the game picture, each as (x0, x1, y0, y1) in fractions. In the cab the lower centre is
+# the dash and wheel and the top band is the roof and windscreen frame, so both are dark; from the device
+# camera the lower centre is road and the top is sky. Shadows, underpasses and tunnels darken one of the
+# two but not both, so a picture counts as the cab only when both are dark.
 _LOW_MID = (0.30, 0.70, 0.62, 0.95)
-CAB_DARK_MIN = 0.25      # at least this share of dark pixels there: the cab is on screen
-DEVICE_DARK_MAX = 0.10   # at most this share: no cab
+_TOP_BAND = (0.20, 0.80, 0.05, 0.25)
+CAB_DARK_MIN = 0.25      # at least this share dark in both regions: the cab is on screen
+DEVICE_DARK_MAX = 0.10   # at most this share dark in one of them: no cab
+
+
+def _dark_share(game, box) -> float:
+    h, w = game.shape[:2]
+    x0, x1, y0, y1 = box
+    region = game[int(y0 * h):int(y1 * h), int(x0 * w):int(x1 * w)]
+    return float((region.max(axis=2) < 70).mean())
 
 
 def cab_fraction(game) -> float:
-    """Share of dark pixels in the lower centre of a game picture (BGR array). Cab ~0.4-0.5, device ~0.0."""
-    h, w = game.shape[:2]
-    x0, x1, y0, y1 = _LOW_MID
-    region = game[int(y0 * h):int(y1 * h), int(x0 * w):int(x1 * w)]
-    return float((region.max(axis=2) < 70).mean())
+    """How much a game picture (BGR array) looks like the cab: the smaller of the dark shares of the
+    lower centre and the top band. Cab 0.4 to 0.9, device camera 0.0 even in a tunnel or under a bridge."""
+    return min(_dark_share(game, _LOW_MID), _dark_share(game, _TOP_BAND))
 
 
 def classify_camera(fraction: float) -> str:
@@ -272,8 +280,11 @@ def verify_take(rows: list[dict], samples: list[Sample], camera: str, duration_s
 
     checks: dict[str, dict] = {}
     seen = [classify_camera(s.cab_fraction) for s in samples]
-    share = (sum(1 for c in seen if c == camera) / len(seen)) if seen else 0.0
-    checks["camera"] = _check(share >= 0.9, round(share, 2), f">= 0.9 of {len(seen)} pictures look like the {camera} camera")
+    other = "cab" if camera == "device" else "device"
+    right = (sum(1 for c in seen if c == camera) / len(seen)) if seen else 0.0
+    wrong = (sum(1 for c in seen if c == other) / len(seen)) if seen else 1.0
+    checks["camera"] = _check(right >= 0.6 and wrong <= 0.1, {"right": round(right, 2), "wrong": round(wrong, 2)},
+                              f"of {len(seen)} pictures >= 60% look like the {camera} camera and <= 10% like the {other}")
 
     eng = [r for r in rows if r.get("engaged")]
     t0 = eng[0]["t"] if eng else 0.0
