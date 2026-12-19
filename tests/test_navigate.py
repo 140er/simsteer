@@ -44,6 +44,9 @@ def navigator(side: str = "right") -> RouteNavigator:
 
 
 def tick(nav, z, t=0.0, lanes=(True, True), v=25.0, x=0.0):
+    """Two model frames, 50 ms apart, seeing the same lanes: a lane
+    beside ours counts once it is seen two frames in a row."""
+    nav.tick((x, z + 1.25, *NORTH), v, t - 0.05, lanes, hold_s=2.5)
     return nav.tick((x, z, *NORTH), v, t, lanes, hold_s=2.5)
 
 
@@ -77,6 +80,29 @@ def test_requests_the_exit_side_inside_the_preparation_distance():
 
 def test_exit_on_the_left_requests_left():
     assert tick(navigator("left"), -600) == LEFT
+
+
+def test_a_lane_seen_for_one_frame_is_not_enough():
+    nav = navigator()
+    assert nav.tick((0.0, -600.0, *NORTH), 25.0, 0.0, (True, True), 2.5) is None
+    assert nav.tick((0.0, -601.0, *NORTH), 25.0, 0.05, (True, False), 2.5) is None
+    assert nav.tick((0.0, -602.0, *NORTH), 25.0, 0.10, (True, True), 2.5) is None
+    assert nav.tick((0.0, -603.0, *NORTH), 25.0, 0.15, (True, True), 2.5) == RIGHT
+    assert nav.lane_changes == 1
+
+
+def test_the_exit_lane_near_the_junction_needs_a_shorter_wait():
+    # A lane change 140 m before the exit, then the exit lane opens 60 m
+    # before it, 4 s later: let it through (the motorway gap is 8 s).
+    nav = navigator()
+    assert tick(nav, -860, t=0.0) == RIGHT              # 140 m to go
+    assert tick(nav, -900, t=2.9) is None               # hold over, inside 3 s
+    assert tick(nav, -940, t=4.0) == RIGHT              # 60 m to go
+    assert nav.lane_changes == 2
+    # Farther out the motorway spacing still holds.
+    nav = navigator()
+    assert tick(nav, -600, t=0.0) == RIGHT              # 400 m to go
+    assert tick(nav, -700, t=4.0) is None               # 300 m: 8 s spacing
 
 
 def test_no_request_without_a_lane_on_that_side():
@@ -290,6 +316,19 @@ def test_reads_the_route_with_travel_directions_and_piece_types(game):
 def test_no_route_set_reads_as_none(game):
     game.poke(game.ctrl + game.GPS_OFFSET + ets2_route.OFF_ROUTE_TASK, bytes(8))
     assert RouteReader(game).route_array() is None
+
+
+def test_an_unreadable_junction_fails_the_route_instead_of_hiding_it(game):
+    reader = RouteReader(game)
+    data, count = reader.route_array()
+    prefab = None
+    for start, block in game.blocks.items():
+        if len(block) == 0x200 and block[ets2_route.KDOP_ITEM_TYPE] == LINK_PREFAB:
+            prefab = start
+    # The prefab lists a node that is not there.
+    game.poke(prefab + ets2_route.PREFAB_NODES, struct.pack("<Q", 0xBAD00000))
+    with pytest.raises(RouteReadError, match="unreadable"):
+        reader.read_nodes(data, count)
 
 
 def test_unknown_game_version_is_an_error(game):

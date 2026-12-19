@@ -262,16 +262,14 @@ class RouteReader:
 
     def _prefab_nodes(self, prefab: int, skip: set[int]) -> tuple:
         """The prefab's other nodes, each with its direction pointing out."""
-        pointers = self.mem.read(prefab + PREFAB_NODES, PREFAB_MAX_NODES * 8)
-        if pointers is None:
-            return ()
+        # A junction read wrong would look like plain road and drop its
+        # maneuver without a word: a failed read fails the whole route.
+        pointers = self._need(prefab + PREFAB_NODES, PREFAB_MAX_NODES * 8)
         out = []
         for (node_at,) in struct.iter_unpack("<Q", pointers):
             if not node_at or node_at in skip:
                 continue
-            node = self.mem.read(node_at, NODE_SIZE)
-            if node is None:
-                continue
+            node = self._need(node_at, NODE_SIZE)
             cx, _, cz = struct.unpack_from("<3i", node, NODE_COORDS)
             dx, dz = node_direction(*struct.unpack_from("<4f", node, NODE_ROTATION))
             back, fwd = struct.unpack_from("<2Q", node, NODE_BACKWARD)

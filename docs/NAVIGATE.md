@@ -90,9 +90,10 @@ Plain geometry, no game access, tested on a route recorded from the game.
 
 ## Status
 
-Driven on the lab VM, ETS2 1.62.4.2, a job route out of Amsterdam (A10, A9,
-toward Eindhoven), SimSteer engaged, 72 km/h, no traffic, no key pressed for
-navigation. Logs and the video are private, see the pull request.
+Driven on a Windows test machine, ETS2 1.62.4.2, a job route out of
+Amsterdam (A10, A9, toward Eindhoven), SimSteer engaged, 58 to 72 km/h, no
+traffic, no key pressed for navigation. Logs and the videos are private, see
+the pull request.
 
 | | result |
 |---|---|
@@ -100,11 +101,11 @@ navigation. Logs and the video are private, see the pull request.
 | HUD maneuver and distance | works |
 | exit right from the middle lane (1.1 km) | taken: one lane change 850 m before, then the exit |
 | keep left where the right lane leaves (2.4 km) | done: one lane change left |
-| exit right from the far left of four lanes (3.8 km) | taken: three lane changes right, then the exit lane |
+| exit right from the far left of four lanes (3.8 km) | three lane changes right every time; the exit itself taken in 3 of 5 drives. Its lane opens 40 to 90 m before the junction (see below) |
 | splits and lane drops from 6.8 to 9.0 km | followed |
 | exit right 280 m after a "keep left" (9.3 km) | **missed**: no room for two lane changes; the game re-routed |
 | junction turn, route steering (once) | **failed**: the truck came in at 25 km/h and ran wide. Off by default |
-| speed cap | followed by the test rig's pedals, not by SimSteer's own (see below). Off by default |
+| speed cap | followed by the test setup's pedals, not by SimSteer's own (see below). Off by default |
 
 Not done, known gaps:
 
@@ -113,15 +114,20 @@ Not done, known gaps:
   junction piece cannot be steered from its nodes at all: that needs the
   piece's inner curves, which are not read yet.
 - **Maneuvers close together** on opposite sides are planned one at a time.
+- **An exit lane that opens late.** The last lane change has to be asked
+  for in the few seconds between the lane appearing and the junction. A
+  lane must be seen two frames in a row (one frame is often a shoulder),
+  and within 200 m of an exit or fork the spacing between lane changes
+  drops from 8 to 3 s. A capture stall in that window still loses it.
 - **Two-way roads.** A node does not say which way traffic runs, so the
   start of a dual carriageway shows as "keep right". Harmless: there is no
   lane to move to.
 - **Lane changes do not look at traffic.** Nor do traffic lights or
   priority exist for navigation.
 - **Speed limits** are not part of this (see the set-speed work).
-- **SimSteer's own pedals** were not what held the speed in the lab: the lab
-  profile binds the pedals to the rig's stand-in pad, which held 72 km/h or
-  the route cap, whichever was lower. Left to the model's own speed plan
+- **SimSteer's own pedals** were not what held the speed in these drives:
+  the test profile binds the pedals to a separate test gamepad, which held
+  the set speed or the route cap, whichever was lower. Left to the model's own speed plan
   SimSteer braked to a stop for a tunnel mouth, which is not navigation.
 - **Game updates** can move the memory layout. Then the HUD says "route
   unavailable" and the manual queue keys work as before. ATS is not

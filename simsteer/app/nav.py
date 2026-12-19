@@ -91,6 +91,13 @@ ROUTE_PREP_MIN_M = 500.0
 # Between two lane changes toward the same side: the first has to finish
 # and the model has to see the next lane.
 ROUTE_LANE_CHANGE_GAP_S = 8.0
+# Within this distance of an exit or fork its lane opens, often only 40 to
+# 90 m before the junction: a shorter spacing lets that last change through.
+EXIT_LANE_WINDOW_M = 200.0
+EXIT_LANE_GAP_S = 3.0
+# A lane beside ours counts once the model has seen it this many frames
+# in a row; a single frame is often a shoulder or a merging ramp.
+LANE_SEEN_FRAMES = 2
 # Braking the route speed cap plans with, and how far ahead it looks.
 ROUTE_DECEL_MPS2 = 1.2
 # Sideways acceleration the cap allows in a bend: a loaded truck, not a car.
@@ -156,7 +163,10 @@ class RouteNavigator:
         self.lane_changes = 0             # requests made, for diagnostics
         self._request: int | None = None
         self._request_until = 0.0
-        self._next_request_t = 0.0
+        self._last_request_t = -math.inf
+        # Frames in a row with (positive) or without (negative) a lane
+        # left / right of ours.
+        self._seen = [0, 0]
 
     def set_route(self, generation: int, nodes: tuple[RouteNode, ...] | None,
                   status: str) -> None:
@@ -177,8 +187,13 @@ class RouteNavigator:
 
     def tick(self, pose: tuple[float, float, float, float] | None, v_ego: float, now_t: float,
              lanes: tuple[bool, bool], hold_s: float) -> int | None:
-        """`pose` is the truck's (x, z, heading x, heading z). Returns the
+        """`pose` is the truck's (x, z, heading x, heading z); `lanes` whether
+        the model sees a lane left and right of ours this frame. Returns the
         lane-change desire to request this frame, or None."""
+        self._seen = [max(n, 0) + 1 if seen else min(n, 0) - 1
+                      for n, seen in zip(self._seen, lanes)]
+        lane = [n >= LANE_SEEN_FRAMES for n in self._seen]
+        no_lane = [n <= -LANE_SEEN_FRAMES for n in self._seen]
         self.position = self.maneuver = None
         self.distance_m = self.speed_cap = math.inf
         self.steer_curvature = self.steer_weight = 0.0
@@ -201,18 +216,20 @@ class RouteNavigator:
         # Keep to the maneuver's side from the preparation distance until
         # the route has left the junction: first the lanes of the road, then
         # the exit lane when it opens.
+        gap = (EXIT_LANE_GAP_S if m is not None and m.kind in ("exit", "fork")
+               and self.distance_m <= EXIT_LANE_WINDOW_M else ROUTE_LANE_CHANGE_GAP_S)
         if (m is not None and m.kind != "turn" and self._request is None
-                and now_t >= self._next_request_t
+                and now_t >= self._last_request_t + gap
                 and self.distance_m <= max(ROUTE_PREP_MIN_M, ROUTE_PREP_S * max(v_ego, 0.0))):
             toward = 0 if m.side == "left" else 1
             # An exit or fork: take every lane toward its side. Staying on
             # the road past a lane that leaves it: one lane over, and only
             # from the outer lane.
-            if lanes[toward] and (m.kind != "stay" or not lanes[1 - toward]):
+            if lane[toward] and (m.kind != "stay" or no_lane[1 - toward]):
                 self._request = (_DESIRE_LANE_CHANGE_LEFT if m.side == "left"
                                  else _DESIRE_LANE_CHANGE_RIGHT)
                 self._request_until = now_t + hold_s
-                self._next_request_t = now_t + ROUTE_LANE_CHANGE_GAP_S
+                self._last_request_t = now_t
                 self.lane_changes += 1
         return self._request
 
