@@ -416,7 +416,16 @@ Before you run it:
   load saves.
 - The SimSteer overlay must not overlap the game: put it on a second monitor
   or give it a spot beside the game with `-HudRect x,y,w,h`.
-- `-StateSeed` is a calibrated SimSteer data folder. The script copies it
+- The clip shows the **device camera**: the fixed windscreen camera the SimSteer
+  device mod puts in ETS2's bumper-camera slot (key 6), which is the picture
+  SimSteer is calibrated on. The mod (`simsteer_device`) must be active in the
+  ETS2 profile. The take selects the camera itself and stops if the picture does
+  not show it; `-Camera cab` records the cab instead. The device-camera *hook*
+  (`--device-camera-hook`, which keeps the cab on screen and costs frame rate)
+  stays opt-in and off for takes, and the helper refuses it.
+- `-StateSeed` is a calibrated SimSteer data folder, calibrated on the camera you
+  record. A calibration made in the cab misreads the device camera (and the other
+  way round), and the take fails its checks. The script copies it
   into a fresh temp folder (`-TempRoot`, default your temp folder) and sets
   `SIMSTEER_DATA_DIR` to that copy, so your own `%LOCALAPPDATA%\SimSteer` and
   the seed are never written. Without a seed SimSteer is uncalibrated and
@@ -436,25 +445,37 @@ What a take does:
    never passes `--ffb-cap` or `--force-engage`, and the helper refuses
    those if asked. Nothing is written into an ETS2 folder, and an `-OutDir`
    inside one is refused.
-2. For a parked save (`preroll_kph` in the scenario), brings the game to the
+2. Selects the camera (key 6, or 1 for `-Camera cab`) and checks from the picture
+   that it took: the cab shows a dark dash and a dark roof band, the device
+   camera shows road and sky.
+3. For a parked save (`preroll_kph` in the scenario), brings the game to the
    foreground, clears ETS2's pause menu (ETS2 pauses when it loses focus),
    and holds W with the gear selector in D until the truck is up to speed,
    releasing the parking brake if it does not move. This part is not filmed.
-3. Starts recording, presses INSERT (again, up to three times, if SimSteer
+4. Starts recording, presses INSERT (again, up to three times, if SimSteer
    refused or dropped the engage, for example on a low-frame-rate dropout) and
    waits for the log to say engaged.
-4. Presses the scenario's keys on a timeline measured from the moment of
+5. Presses the scenario's keys on a timeline measured from the moment of
    engagement. SimSteer's hotkeys are sent as virtual-key events with no scan
    code: SimSteer polls them, and ETS2, which reads scan codes, does not turn
    its camera on NumPad 4 and 6.
-5. Presses INSERT again to disengage, stops SimSteer and deletes the temp
-   folder.
+6. Presses INSERT again to disengage, stops SimSteer and deletes the temp
+   folder, and checks the finished take.
+
+A take passes only if all of these hold, each with its value in the `.json`:
+the pictures look like the requested camera (at least 60%, and at most 10% like
+the other); the truck's median engaged speed is at least 20 km/h and it never
+drops under 40% of that (a crash or a stop); SimSteer stayed engaged for 90% of
+the scenario with no output fault; the model's speed is within 15% of the
+game's on at least 60% of frames (a wrong camera or calibration reads it badly);
+lane lines are seen on at least 40% of frames with an offset RMS of 0.6 m or
+less; and consecutive pictures differ (not a frozen or paused game).
 
 The recorder runs below normal priority at 15 fps because SimSteer disengages
 on a low frame rate; a slow machine can still drop out, and the clip then
 ends early with that result in its log. Exit codes: 0 clean take, 3 never
-engaged, 4 disengaged before the end (the clip is still written), 2 setup
-problem. A failed take keeps SimSteer's console output next to the clip as
+engaged, 4 disengaged before the end, 5 the take failed its checks (the clip
+is still written, with the failed checks in its `.json`), 2 setup problem. A failed take keeps SimSteer's console output next to the clip as
 `failed-<scenario>-<sha8>-<time>.stdout.txt` (and `.err`).
 
 Next to each clip, `<scenario>-<sha8>-<time>.mp4`, it writes `.json` with the
