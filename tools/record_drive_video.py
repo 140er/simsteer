@@ -494,7 +494,8 @@ def record(scn: Scenario, args: argparse.Namespace, stem: str, tail: LogTail) ->
     tail.rows.clear()
     ensure_running(tail, args.game_exe)
     ffmpeg = find_ffmpeg(args.ffmpeg)
-    info["ffmpeg"] = subprocess.run([ffmpeg, "-version"], capture_output=True, text=True).stdout.splitlines()[0]
+    info["ffmpeg"] = (subprocess.run([ffmpeg, "-version"], capture_output=True, text=True).stdout.splitlines()
+                      or [ffmpeg])[0]
 
     with mss.mss() as sct:
         frame = compose(grab(sct, game_rect), grab(sct, hud_rect), args.max_width)
@@ -651,7 +652,7 @@ def main(argv: list[str] | None = None) -> int:
             steps = preroll(tail, scn.preroll_kph)
         info = record(scn, args, stem, tail)
         info["preroll"] = steps
-    except (ValueError, RuntimeError, FileNotFoundError, OSError) as e:
+    except (ValueError, RuntimeError, ImportError, OSError) as e:
         print(f"record_drive_video: {e}", file=sys.stderr)
         return EXIT_SETUP
 
