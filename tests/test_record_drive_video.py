@@ -134,6 +134,12 @@ def test_wrapper_never_opens_a_wheel_or_force_and_uses_a_temp_data_dir():
     assert "Remove-Item $data -Recurse" in text
 
 
+def test_wrapper_refuses_an_ets2_out_dir_before_it_creates_anything():
+    text = (ROOT / "scripts" / "record_drive_video.ps1").read_text(encoding="utf-8")
+    assert text.index("Test-Inside $OutDir $f") < text.index("New-Item -ItemType Directory -Force $data")
+    assert text.index("Test-Inside $OutDir $f") < text.index("New-Item -ItemType Directory -Force $OutDir")
+
+
 def test_the_hud_title_matches_the_overlay_but_not_the_tuner():
     assert "SimSteer overlay".startswith(rec.HUD_TITLE)
     assert "SimSteer 0.12.0 \u2014 Euro Truck Simulator 2".startswith(rec.HUD_TITLE)

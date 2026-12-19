@@ -466,7 +466,7 @@ sha, scenario and length from the `.json` in the PR body.
 **Clips stay private.** Drive clips show the game and contain the player's
 screen. Keep them on a local path, link that path in the PR and hand the
 file to the maintainer; do not upload them to a public PR, issue or release.
-`*.mp4` is in `.gitignore` and a repo test rejects tracked clips.
+`*.mp4` is in `.gitignore`; do not force-add a clip.
 
 | Scenario | Starts from | Keys (after engage) | Needs on the head |
 |---|---|---|---|

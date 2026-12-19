@@ -57,6 +57,16 @@ if ($running) { Stop-With "another SimSteer is running (pid $($running[0].Proces
 $forbid = @((Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Euro Truck Simulator 2'))
 if ($game.Path) { $forbid += (Split-Path (Split-Path (Split-Path $game.Path))) }
 
+# Refuse before anything is created: neither the clips nor the temp data may land in an ETS2 folder.
+function Test-Inside([string]$Path, [string]$Root) {
+    $p = [IO.Path]::GetFullPath($Path).TrimEnd('\'); $r = [IO.Path]::GetFullPath($Root).TrimEnd('\')
+    return ($p -eq $r) -or $p.StartsWith($r + '\', [StringComparison]::OrdinalIgnoreCase)
+}
+foreach ($f in $forbid) {
+    if (Test-Inside $OutDir $f) { Stop-With "-OutDir is inside $f; record somewhere else" }
+    if (Test-Inside $TempRoot $f) { Stop-With "-TempRoot is inside $f; use another folder" }
+}
+
 $data = Join-Path $TempRoot ("simsteer-rec-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Force $data | Out-Null
 New-Item -ItemType Directory -Force $OutDir | Out-Null
