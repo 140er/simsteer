@@ -397,6 +397,99 @@ python tools\replay_bench.py --trunk origin/main --head HEAD --runs 3
 
 ---
 
+## Record a drive video
+
+`scripts\record_drive_video.ps1` records the ETS2 window and the SimSteer HUD
+side by side to one MP4 while SimSteer is engaged and driving a fixed
+scenario. A pull request that changes how the truck drives attaches this clip
+(see `REVIEW.md`).
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\record_drive_video.ps1 -List
+powershell -ExecutionPolicy Bypass -File scripts\record_drive_video.ps1 -Scenario lane_change -StateSeed <calibrated-data-dir> -OutDir <clips-dir>
+```
+
+Before you run it:
+
+- ETS2 is running, windowed or borderless on the primary monitor, with the
+  scenario's save loaded from the menu (**Load game**); the script does not
+  load saves.
+- The SimSteer overlay must not overlap the game: put it on a second monitor
+  or give it a spot beside the game with `-HudRect x,y,w,h`.
+- `-StateSeed` is a calibrated SimSteer data folder. The script copies it
+  into a fresh temp folder (`-TempRoot`, default your temp folder) and sets
+  `SIMSTEER_DATA_DIR` to that copy, so your own `%LOCALAPPDATA%\SimSteer` and
+  the seed are never written. Without a seed SimSteer is uncalibrated and
+  will not engage. Scenarios may override saved settings in that copy, for
+  example `navigate = false` so the route does not add lane changes of its own.
+- `ffmpeg` is on `PATH`, or pass `-Ffmpeg <path>`, or `pip install
+  imageio-ffmpeg` into the Python that runs the script (`-Python` picks one;
+  default `.venv` or `venv` in the repo, else `python`).
+- The virtual gamepad driver is installed (step 3) and nothing else is
+  running SimSteer.
+- The checkout is clean and its head is pushed; the clip must show the
+  commit the PR is at. `-AllowUnpushed` is for rehearsals only.
+
+What a take does:
+
+1. Starts SimSteer with `--device gamepad` only. It never opens a wheel,
+   never passes `--ffb-cap` or `--force-engage`, and the helper refuses
+   those if asked. Nothing is written into an ETS2 folder, and an `-OutDir`
+   inside one is refused.
+2. For a parked save (`preroll_kph` in the scenario), brings the game to the
+   foreground, clears ETS2's pause menu (ETS2 pauses when it loses focus),
+   and holds W with the gear selector in D until the truck is up to speed,
+   releasing the parking brake if it does not move. This part is not filmed.
+3. Starts recording, presses INSERT (again, up to three times, if SimSteer
+   refused or dropped the engage, for example on a low-frame-rate dropout) and
+   waits for the log to say engaged.
+4. Presses the scenario's keys on a timeline measured from the moment of
+   engagement. SimSteer's hotkeys are sent as virtual-key events with no scan
+   code: SimSteer polls them, and ETS2, which reads scan codes, does not turn
+   its camera on NumPad 4 and 6.
+5. Presses INSERT again to disengage, stops SimSteer and deletes the temp
+   folder.
+
+The recorder runs below normal priority at 15 fps because SimSteer disengages
+on a low frame rate; a slow machine can still drop out, and the clip then
+ends early with that result in its log. Exit codes: 0 clean take, 3 never
+engaged, 4 disengaged before the end (the clip is still written), 2 setup
+problem. A failed take keeps SimSteer's console output next to the clip as
+`failed-<scenario>-<sha8>-<time>.stdout.txt` (and `.err`).
+
+Next to each clip, `<scenario>-<sha8>-<time>.mp4`, it writes `.json` with the
+head sha, branch, scenario, start time, clip and engaged seconds, the keys it
+pressed and when, the pre-roll, the window rectangles, the SimSteer arguments
+and the result, and `.simsteer.jsonl`, the SimSteer log of that take. Put the
+sha, scenario and length from the `.json` in the PR body.
+
+**Clips stay private.** Drive clips show the game and contain the player's
+screen. Keep them on a local path, link that path in the PR and hand the
+file to the maintainer; do not upload them to a public PR, issue or release.
+`*.mp4` is in `.gitignore` and a repo test rejects tracked clips.
+
+| Scenario | Starts from | Keys (after engage) | Needs on the head |
+|---|---|---|---|
+| `lane_change` | `quicksave`, parked, rolled to 55 km/h | NumPad 4 at 8 s, NumPad 6 at 24 s | lane change |
+| `overtake` | `sim_overtake` | none | overtake coach |
+| `set_speed` | `sim_set_speed` | none | set speed from the game |
+| `load_scaling` | `sim_load_scaling` | none | load-aware longitudinal scaling |
+| `driving_style` | `quicksave`, parked, rolled to 55 km/h | Home at 8, 18 and 28 s | driving-style key |
+| `roundabout` | `sim_roundabout` | none | roundabout handling |
+| `exit` | `sim_exit` | Page Down at 5 s | exit handling |
+| `junction` | `sim_junction` | Page Up at 5 s | junction handling |
+
+The saves named `sim_*` are yours to create in game (one per scenario, on
+the stretch of road the scenario names) and keep a copy of; only `lane_change`
+has been recorded so far. The
+scenarios, their keys and what each take should show are in
+`tools\drive_scenarios.toml`; add one there to record a new situation.
+
+The recorder grabs the screen with `mss`, so an exclusive-fullscreen game
+records black: run ETS2 windowed or borderless.
+
+---
+
 ## Where data lives
 
 | | Location |

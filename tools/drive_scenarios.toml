@@ -1,0 +1,98 @@
+# Scenarios for scripts/record_drive_video.ps1.
+#
+# Times are seconds after SimSteer reports it is engaged. `actions` press a
+# SimSteer hotkey at that time (names: insert, home, end, pgup, pgdn, num4,
+# num6). A scenario with no actions records the truck driving on its own.
+# `settings` overrides saved SimSteer settings for the take, in the temp data dir only.
+# `preroll_kph` holds W before the take until the truck is that fast, for saves
+# that start parked; SimSteer is not engaged yet and the pre-roll is not filmed.
+# `save` is the ETS2 save the take starts from; load it by hand (Load game) first.
+# `needs` names what the head under test must contain for the take to show
+# anything: record only heads that have it.
+
+[scenario.lane_change]
+title = "Lane change left, then right"
+save = "quicksave"
+duration_s = 40
+preroll_kph = 55
+settings = { navigate = false }
+setup = "Multi-lane road with clear lanes either side; the truck is rolled up to 55 km/h from a parked save first. The road of this save narrows into a tunnel after about 40 s, so the take ends before it."
+expect = "The truck moves into the left lane in one smooth move and centres itself there; the lane change right is requested after it. Where the road has no lane to the right, the truck stays in lane."
+needs = "NumPad 4 and NumPad 6 lane change"
+actions = [
+  { at_s = 8, key = "num4", note = "lane change left" },
+  { at_s = 24, key = "num6", note = "lane change right" },
+]
+
+[scenario.overtake]
+title = "Overtake a slower truck"
+save = "sim_overtake"
+duration_s = 90
+setup = "Two-lane-per-direction road, a slower truck about 150 m ahead in the driving lane, left lane clear."
+expect = "SimSteer closes on the lead, offers or starts the overtake, passes, and returns to the driving lane."
+needs = "overtake coach (F3)"
+actions = []
+
+[scenario.set_speed]
+title = "Set speed follows the speed limit"
+save = "sim_set_speed"
+duration_s = 90
+setup = "Road with at least one speed-limit sign change ahead."
+expect = "The set speed on the HUD follows the posted limit and the truck settles on it without hunting."
+needs = "set speed from the game (F1)"
+actions = []
+
+[scenario.load_scaling]
+title = "Load scaling with a loaded trailer"
+save = "sim_load_scaling"
+duration_s = 60
+setup = "Loaded trailer attached, a stopped or slow vehicle ahead on a straight road."
+expect = "The trailer chip shows the load and the truck brakes earlier than the same drive with an empty trailer."
+needs = "load-aware longitudinal scaling (F8)"
+actions = []
+
+[scenario.driving_style]
+title = "Driving-style presets"
+save = "quicksave"
+duration_s = 38
+preroll_kph = 55
+settings = { navigate = false }
+setup = "Same road and start as lane_change; not recorded yet."
+expect = "Each press of the driving-style key changes the preset on the HUD and the following distance and acceleration change with it."
+needs = "driving-style key (Home)"
+actions = [
+  { at_s = 8, key = "home", note = "next preset" },
+  { at_s = 18, key = "home", note = "next preset" },
+  { at_s = 28, key = "home", note = "next preset" },
+]
+
+[scenario.roundabout]
+title = "Roundabout"
+save = "sim_roundabout"
+duration_s = 60
+setup = "Approach to a roundabout, route set through it."
+expect = "The truck slows, enters, follows the circle and leaves on the planned exit."
+needs = "roundabout handling"
+actions = []
+
+[scenario.exit]
+title = "Motorway exit"
+save = "sim_exit"
+duration_s = 60
+setup = "Motorway, right lane, exit ahead on the route."
+expect = "The truck takes the exit ramp and follows it down to the junction."
+needs = "exit handling"
+actions = [
+  { at_s = 5, key = "pgdn", note = "queue a right maneuver" },
+]
+
+[scenario.junction]
+title = "Junction turn"
+save = "sim_junction"
+duration_s = 60
+setup = "Approach to a junction, route turning left."
+expect = "The truck slows, turns into the planned road and accelerates away."
+needs = "junction handling"
+actions = [
+  { at_s = 5, key = "pgup", note = "queue a left maneuver" },
+]
