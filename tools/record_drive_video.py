@@ -14,7 +14,8 @@ scenario's hotkeys on a timeline, disengages and writes next to the clip:
     <scenario>-<sha8>-<time>.json         head sha, scenario, duration, result
     <scenario>-<sha8>-<time>.simsteer.jsonl   the SimSteer log of the take
 
-Exit code: 0 ok, 2 setup problem, 3 never engaged, 4 disengaged before the end.
+Exit code: 0 ok, 2 setup problem, 3 never engaged, 4 disengaged before the end, 5 the take failed
+its checks (wrong camera, frozen or stalled footage, a model that does not see the road).
 It reads and writes no ETS2 folder and never opens a wheel or applies force.
 """
 
@@ -46,13 +47,19 @@ VIRTUAL_KEYS = {
     "num4": (0x64, False), "num6": (0x66, False),
 }
 # The keys the take itself sends to the game go in as scan codes (name -> scan code).
-SCAN_CODES = {"w": 0x11, "esc": 0x01, "lshift": 0x2A, "space": 0x39}
+SCAN_CODES = {"w": 0x11, "esc": 0x01, "lshift": 0x2A, "space": 0x39, "cam_cab": 0x02, "cam_device": 0x07}
+# ETS2 selects its cameras with the number row; 6 is the bumper slot that the SimSteer device mod turns
+# into the fixed windscreen camera SimSteer is calibrated on, 1 is the cab.
+CAMERA_KEYS = {"device": "cam_device", "cab": "cam_cab"}
 ENGAGE_KEY = "insert"
 
-EXIT_OK, EXIT_SETUP, EXIT_NOT_ENGAGED, EXIT_DISENGAGED = 0, 2, 3, 4
+EXIT_OK, EXIT_SETUP, EXIT_NOT_ENGAGED, EXIT_DISENGAGED, EXIT_BOGUS = 0, 2, 3, 4, 5
 
 # Arguments that would open a wheel, apply force or skip the engage gate.
-_REFUSED_ARGS = ("--ffb-cap", "--force-engage", "--record", "--source")
+# The device-camera hook keeps the cab on screen and costs frame rate; it stays opt-in for normal runs and
+# a take must not turn it on.
+_REFUSED_ARGS = ("--ffb-cap", "--force-engage", "--record", "--source", "--device-camera-hook",
+                 "--device-camera-view")
 
 
 @dataclass(frozen=True)
@@ -209,6 +216,93 @@ def next_actions(actions: tuple[Action, ...], fired: int, elapsed_s: float) -> l
             break
         due.append(a)
     return due
+
+
+# ---- Is it the right camera and real driving? ---------------------------------------------
+
+# Region of the game picture just above the bottom edge, centre: the dashboard and wheel in the cab,
+# plain road from the device camera.
+_LOW_MID = (0.30, 0.70, 0.62, 0.95)
+CAB_DARK_MIN = 0.25      # at least this share of dark pixels there: the cab is on screen
+DEVICE_DARK_MAX = 0.10   # at most this share: no cab
+
+
+def cab_fraction(game) -> float:
+    """Share of dark pixels in the lower centre of a game picture (BGR array). Cab ~0.4-0.5, device ~0.0."""
+    h, w = game.shape[:2]
+    x0, x1, y0, y1 = _LOW_MID
+    region = game[int(y0 * h):int(y1 * h), int(x0 * w):int(x1 * w)]
+    return float((region.max(axis=2) < 70).mean())
+
+
+def classify_camera(fraction: float) -> str:
+    if fraction >= CAB_DARK_MIN:
+        return "cab"
+    if fraction <= DEVICE_DARK_MAX:
+        return "device"
+    return "unclear"
+
+
+@dataclass(frozen=True)
+class Sample:
+    """What a take keeps of one game picture: its cab fraction and a small grey copy."""
+    t: float
+    cab_fraction: float
+    small: object
+
+
+def make_sample(t: float, game) -> Sample:
+    import cv2
+
+    return Sample(t, cab_fraction(game), cv2.cvtColor(cv2.resize(game, (64, 36), interpolation=cv2.INTER_AREA),
+                                                      cv2.COLOR_BGR2GRAY))
+
+
+def _check(ok: bool, value, limit: str) -> dict:
+    return {"ok": bool(ok), "value": value, "limit": limit}
+
+
+def verify_take(rows: list[dict], samples: list[Sample], camera: str, duration_s: float) -> dict:
+    """Checks that catch a take of the wrong camera or of footage that is not real driving.
+
+    Every check carries its value and limit so a failed take says why. Rows are the SimSteer log rows
+    of the take, samples the pictures kept every couple of seconds.
+    """
+    import numpy as np
+
+    checks: dict[str, dict] = {}
+    seen = [classify_camera(s.cab_fraction) for s in samples]
+    share = (sum(1 for c in seen if c == camera) / len(seen)) if seen else 0.0
+    checks["camera"] = _check(share >= 0.9, round(share, 2), f">= 0.9 of {len(seen)} pictures look like the {camera} camera")
+
+    eng = [r for r in rows if r.get("engaged")]
+    t0 = eng[0]["t"] if eng else 0.0
+    settled = [r for r in eng if r["t"] - t0 >= 3.0]
+    speeds = [float(r.get("v_ego") or 0.0) for r in settled]
+    median = float(np.median(speeds)) if speeds else 0.0
+    checks["moving"] = _check(median * 3.6 >= 20, round(median * 3.6, 1), "median engaged speed >= 20 km/h")
+    low = min(speeds) if speeds else 0.0
+    checks["no_stall"] = _check(median > 0 and low >= 0.4 * median, round(low * 3.6, 1),
+                                "slowest engaged moment >= 40% of the median (a crash or stop fails)")
+    checks["engaged"] = _check(len({round(r["t"]) for r in eng}) >= 0.9 * duration_s, len(eng),
+                               f"engaged rows cover >= 90% of {duration_s:g} s")
+    checks["no_faults"] = _check(not any(r.get("output_fault") for r in settled),
+                                 sum(1 for r in settled if r.get("output_fault")), "no output fault while engaged")
+    ratios = sorted(r["pose_speed_mps"] / r["v_ego"] for r in settled
+                    if r.get("pose_speed_mps") is not None and (r.get("v_ego") or 0) > 3)
+    near = (sum(1 for x in ratios if 0.85 <= x <= 1.15) / len(ratios)) if ratios else 0.0
+    checks["model_sees_the_road"] = _check(near >= 0.6, round(near, 2),
+                                           "model speed within 15% of the game's on >= 60% of frames "
+                                           "(a wrong camera or calibration reads it badly)")
+    offs = [abs(r["lane_offset_m"]) for r in settled if r.get("lane_offset_m") is not None]
+    valid = len(offs) / len(settled) if settled else 0.0
+    rms = float(np.sqrt(np.mean(np.square(offs)))) if offs else 9.9
+    checks["lanes_seen"] = _check(valid >= 0.4 and rms <= 0.6, {"valid": round(valid, 2), "rms_m": round(rms, 2)},
+                                  "lane lines seen on >= 40% of frames, offset RMS <= 0.6 m")
+    diffs = [float(np.abs(a.small.astype(float) - b.small.astype(float)).mean()) for a, b in zip(samples, samples[1:])]
+    moving = (sum(1 for d in diffs if d > 2.0) / len(diffs)) if diffs else 0.0
+    checks["not_frozen"] = _check(moving >= 0.8, round(moving, 2), "consecutive pictures differ on >= 80% of pairs")
+    return {"passed": all(c["ok"] for c in checks.values()), "checks": checks}
 
 
 # ---- Windows: windows, keys, capture -------------------------------------------------
@@ -422,6 +516,28 @@ def ensure_running(tail: "LogTail", exe: str, settle_s: float = 6.0) -> None:
                        "plugin installed in ETS2 and did you accept its SDK prompt?")
 
 
+def select_camera(sct, game_rect: tuple[int, int, int, int], camera: str, exe: str) -> dict:
+    """Switch ETS2 to `camera` and prove from the picture that it took, or raise.
+
+    The device camera is the bumper slot turned into a fixed windscreen camera by the SimSteer device
+    mod; without that mod key 6 gives the stock bumper camera, which also shows no cab but is not the
+    view SimSteer is calibrated on, so a calibrated state and the model-speed check still matter.
+    """
+    seen = []
+    for _ in range(2):
+        if not focus_game(exe):
+            raise RuntimeError(f"could not bring {exe} to the foreground")
+        press(CAMERA_KEYS[camera])
+        time.sleep(1.5)
+        fraction = cab_fraction(grab(sct, game_rect))
+        seen.append(round(fraction, 3))
+        if classify_camera(fraction) == camera:
+            return {"requested": camera, "cab_fraction": seen}
+    hint = ("is the SimSteer device mod (simsteer_device) active in the profile?" if camera == "device"
+            else "is a menu open?")
+    raise RuntimeError(f"the {camera} camera did not come on screen (cab fraction {seen}); {hint}")
+
+
 def preroll(tail: "LogTail", target_kph: float, stall_s: float = 15.0) -> dict:
     """Roll a parked truck up to `target_kph` by holding W; returns what it took.
 
@@ -498,6 +614,7 @@ def record(scn: Scenario, args: argparse.Namespace, stem: str, tail: LogTail) ->
                       or [ffmpeg])[0]
 
     with mss.mss() as sct:
+        info["camera"] = select_camera(sct, game_rect, args.camera, args.game_exe)
         frame = compose(grab(sct, game_rect), grab(sct, hud_rect), args.max_width)
         height, width = frame.shape[:2]
         info["resolution"] = [width, height]
@@ -510,6 +627,8 @@ def record(scn: Scenario, args: argparse.Namespace, stem: str, tail: LogTail) ->
         fired = 0
         result = None
         last_rect_check = 0.0
+        samples: list[Sample] = []
+        next_sample = 0.0
         try:
             while True:
                 now = time.monotonic() - t0
@@ -517,7 +636,11 @@ def record(scn: Scenario, args: argparse.Namespace, stem: str, tail: LogTail) ->
                     last_rect_check = now
                     game_rect = find_game_rect(args.game_exe) or game_rect
                     hud_rect = find_titled_client_rect(HUD_TITLE) or hud_rect
-                frame = compose(grab(sct, game_rect), grab(sct, hud_rect), args.max_width)
+                game = grab(sct, game_rect)
+                frame = compose(game, grab(sct, hud_rect), args.max_width)
+                if now >= next_sample:
+                    samples.append(make_sample(now, game))
+                    next_sample = now + 2.0
                 if frame.shape[:2] != (height, width):
                     import cv2
                     frame = cv2.resize(frame, (width, height), interpolation=cv2.INTER_LINEAR)
@@ -573,7 +696,10 @@ def record(scn: Scenario, args: argparse.Namespace, stem: str, tail: LogTail) ->
         if rc != 0:
             raise RuntimeError(f"ffmpeg exited with {rc}")
 
-    info.update(result=result or "aborted", engage_presses=presses, frames=frames, video_s=round(frames / fps, 2),
+    verification = verify_take(tail.rows, samples, args.camera, scn.duration_s) if result == "ok" else None
+    if verification is not None and not verification["passed"]:
+        result = "verification_failed"
+    info.update(result=result or "aborted", verification=verification, engage_presses=presses, frames=frames, video_s=round(frames / fps, 2),
                 engaged_s=engaged_seconds(tail.rows),
                 telemetry_lost_rows=sum(1 for r in tail.rows if r.get("telemetry") == "lost"),
                 output_fault_rows=sum(1 for r in tail.rows if r.get("output_fault")))
@@ -606,6 +732,8 @@ def _build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--ffmpeg")
     ap.add_argument("--game-exe", default=GAME_EXE)
     ap.add_argument("--hud-move", type=_parse_rect, help="x,y,w,h to place the SimSteer overlay at")
+    ap.add_argument("--camera", choices=sorted(CAMERA_KEYS), default="device",
+                    help="ETS2 camera to record: the device camera SimSteer is calibrated on, or the cab")
     ap.add_argument("--fps", type=int, default=15)
     ap.add_argument("--max-width", type=int, default=1600)
     ap.add_argument("--engage-after-s", type=float, default=4.0)
@@ -663,12 +791,16 @@ def main(argv: list[str] | None = None) -> int:
         "head_sha": args.head_sha, "branch": args.branch, "pushed": args.pushed,
         "started_at": started.isoformat(timespec="seconds"), "fps": args.fps,
         "video": f"{stem}.mp4", "simsteer_log": log_copy.name, "simsteer_args": shlex.split(args.simsteer_args, posix=False),
-        "data_dir": args.data_dir, **info,
+        "data_dir": args.data_dir, "requested_camera": args.camera, **info,
     }
     (out_dir / f"{stem}.json").write_text(json.dumps(clip_log, indent=2) + "\n", encoding="utf-8")
     print(f"{info['result']}: {out_dir / (stem + '.mp4')} ({info['video_s']} s, engaged {info['engaged_s']} s)")
-    return {"ok": EXIT_OK, "not_engaged": EXIT_NOT_ENGAGED, "disengaged_early": EXIT_DISENGAGED}.get(
-        info["result"], EXIT_SETUP)
+    failed = [n for n, c in ((info.get("verification") or {}).get("checks") or {}).items() if not c["ok"]]
+    if failed:
+        print(f"record_drive_video: this take is not usable, failed checks: {', '.join(failed)} (see the .json)",
+              file=sys.stderr)
+    return {"ok": EXIT_OK, "not_engaged": EXIT_NOT_ENGAGED, "disengaged_early": EXIT_DISENGAGED,
+            "verification_failed": EXIT_BOGUS}.get(info["result"], EXIT_SETUP)
 
 
 if __name__ == "__main__":

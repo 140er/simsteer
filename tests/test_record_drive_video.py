@@ -172,3 +172,73 @@ def test_print_settings_gives_json(capsys):
     assert rec.main(["--print-settings", "--scenario", "lane_change"]) == rec.EXIT_OK
     assert json.loads(capsys.readouterr().out) == {"navigate": False}
     assert rec.main(["--print-settings", "--scenario", "nope"]) == rec.EXIT_SETUP
+
+
+def _picture(dark_low_mid: bool, seed: int = 0):
+    """A 1280x708 game picture: grey road, or the dark dash and wheel in the lower centre."""
+    rng = np.random.default_rng(seed)
+    img = np.full((708, 1280, 3), 128, np.uint8)
+    img[:300] = (200, 170, 120)
+    img[300:440, ::2] = 90 + (seed * 37) % 80    # the road markings move between pictures
+    img += rng.integers(0, 3, img.shape, dtype=np.uint8)
+    if dark_low_mid:
+        img[440:690, 380:900] = 25
+    return img
+
+
+def test_the_cab_and_the_device_camera_are_told_apart_by_the_dash():
+    assert rec.classify_camera(rec.cab_fraction(_picture(True))) == "cab"
+    assert rec.classify_camera(rec.cab_fraction(_picture(False))) == "device"
+    assert rec.classify_camera(0.17) == "unclear"
+
+
+def _rows(seconds=40, kph=55.0, ratio=1.0, fault=None, stall_from=None):
+    rows = []
+    for i in range(seconds * 20):
+        t = i / 20
+        v = kph / 3.6 if stall_from is None or t < stall_from else 0.0
+        rows.append({"t": t, "engaged": True, "v_ego": v, "pose_speed_mps": v * ratio, "lane_offset_m": 0.1,
+                     "output_fault": fault if t > 10 else None})
+    return rows
+
+
+def _samples(cab: bool, n=20, moving=True):
+    return [rec.make_sample(2.0 * i, _picture(cab, seed=i if moving else 0)) for i in range(n)]
+
+
+def test_a_take_of_the_device_camera_with_real_driving_passes():
+    out = rec.verify_take(_rows(), _samples(cab=False), "device", 40)
+    assert out["passed"], out
+
+
+@pytest.mark.parametrize("what, rows, samples, failed", [
+    ("the cab on screen", _rows(), _samples(cab=True), "camera"),
+    ("a frozen picture", _rows(), _samples(cab=False, moving=False), "not_frozen"),
+    ("a truck that stops", _rows(stall_from=20), _samples(cab=False), "no_stall"),
+    ("a model that misreads the speed", _rows(ratio=1.5), _samples(cab=False), "model_sees_the_road"),
+    ("an output fault", _rows(fault="Low frame rate"), _samples(cab=False), "no_faults"),
+    ("a crawl", _rows(kph=8), _samples(cab=False), "moving"),
+])
+def test_a_take_of_the_wrong_camera_or_bogus_driving_is_caught(what, rows, samples, failed):
+    out = rec.verify_take(rows, samples, "device", 40)
+    assert not out["passed"], what
+    assert not out["checks"][failed]["ok"], out["checks"][failed]
+
+
+def test_the_cab_take_passes_when_the_cab_was_asked_for():
+    assert rec.verify_take(_rows(), _samples(cab=True), "cab", 40)["passed"]
+
+
+@pytest.mark.parametrize("flag", ["--device-camera-hook", "--device-camera-view"])
+def test_a_take_never_turns_the_device_camera_hook_on(flag):
+    with pytest.raises(ValueError):
+        rec.check_simsteer_args([flag])
+    text = (ROOT / "scripts" / "record_drive_video.ps1").read_text(encoding="utf-8")
+    assert flag not in text
+    assert "'--camera', $Camera" in text
+
+
+def test_the_device_camera_is_the_default_and_selected_with_key_6():
+    args = rec._build_parser().parse_args([])
+    assert args.camera == "device"
+    assert rec.SCAN_CODES[rec.CAMERA_KEYS["device"]] == 0x07 and rec.SCAN_CODES[rec.CAMERA_KEYS["cab"]] == 0x02

@@ -9,7 +9,8 @@ runs tools\record_drive_video.py (engage, scenario hotkeys, disengage), and leav
 applies no force feedback, and writes nothing into an ETS2 folder.
 
 Start ETS2 first, windowed or borderless on the primary monitor, with the scenario's
-save loaded.
+save loaded. The take selects the device camera itself (-Camera cab for the cab) and
+stops if the picture does not show it; use a -StateSeed calibrated on that camera.
 Run -List for the scenarios. See docs\SETUP.md, "Record a drive video".
 
 .EXAMPLE
@@ -24,6 +25,9 @@ param(
     [string]$Python,
     [string]$Ffmpeg,
     [string]$HudRect,
+    # Which ETS2 camera to record. 'device' is the fixed windscreen camera SimSteer is calibrated on
+    # (key 6, from the SimSteer device mod); 'cab' is the interior camera.
+    [ValidateSet('device', 'cab')][string]$Camera = 'device',
     [int]$Fps = 15,
     [switch]$AllowUnpushed,
     [switch]$List
@@ -91,6 +95,7 @@ try {
         $current | ConvertTo-Json -Depth 10 | Set-Content $settingsFile -Encoding UTF8
     }
     $env:SIMSTEER_DATA_DIR = $data
+    # The device-camera hook stays opt-in and off: it keeps the cab on screen and costs frame rate.
     Remove-Item Env:SIMSTEER_DEVICE_FRAMES -ErrorAction SilentlyContinue
     $sim = Start-Process -FilePath $Python -ArgumentList (@('-u', '-m', 'simsteer') + $simArgs) `
         -RedirectStandardOutput $stdout -RedirectStandardError "$stdout.err" -WindowStyle Hidden -PassThru
@@ -107,7 +112,7 @@ try {
     }
 
     $helper = @('-m', 'tools.record_drive_video', '--scenario', $Scenario, '--out-dir', $OutDir,
-        '--head-sha', $sha, '--branch', $branch, '--jsonl', $jsonl, '--fps', $Fps,
+        '--head-sha', $sha, '--branch', $branch, '--jsonl', $jsonl, '--fps', $Fps, '--camera', $Camera,
         '--simsteer-args', ($simArgs -join ' '), '--data-dir', $data)
     foreach ($f in $forbid) { $helper += @('--forbid', $f) }
     if ($pushed) { $helper += '--pushed' }
