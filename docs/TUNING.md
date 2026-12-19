@@ -54,7 +54,7 @@ still resumes after quitting. Saved perspective calibrations are unchanged.
 | **Pitch / Yaw** | Camera mount angles. Auto-written by LiveCalib; only override if the cyan horizon line visibly drifts off the real horizon. |
 | **Camera height** | Height above road (m). Auto-refined by LiveCalib. |
 | **Crop top / bottom** | Hide cab roof / hood from the model input. |
-| **Mirror road overlay** | Mirror the road projection. With wheel telemetry, steering direction is measured automatically. Without it, also flip steering. |
+| **Flip steering sign** | Flip the steering output sign. With wheel telemetry, steering direction is measured automatically; without it, use this when the truck steers the wrong way. The road overlay is never mirrored. |
 | **Simple warp** | Crop+resize (default) vs full perspective warp. Leave on. |
 
 **FOV health check** (HUD `FOV` line, dev HUD): drive straight at highway
