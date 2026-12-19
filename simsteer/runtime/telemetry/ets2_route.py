@@ -87,7 +87,11 @@ class ProcessMemory:
         if not self._handle:
             raise RouteReadError(f"cannot open the game process ({ctypes.get_last_error()})")
         self.pid = pid
-        self.base, self.size = self._main_module()
+        try:
+            self.base, self.size = self._main_module()
+        except BaseException:
+            self.close()                 # the reader retries: no handle per attempt
+            raise
 
     def _main_module(self) -> tuple[int, int]:
         ctypes = self._ct

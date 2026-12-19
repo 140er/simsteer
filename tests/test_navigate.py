@@ -474,3 +474,27 @@ def test_a_failing_reader_drops_the_route_instead_of_keeping_an_old_one(monkeypa
     generation, nodes = source.route
     assert nodes is None and source.status.startswith("route unavailable")
     assert memory.closed
+
+
+def test_a_game_process_that_cannot_be_read_is_closed_again(monkeypatch):
+    import ctypes
+
+    closed = []
+
+    class Dll:
+        def __init__(self, name, use_last_error=False):
+            def fn(result):
+                def call(*args):
+                    return result
+                return call
+            self.OpenProcess = fn(1234)
+            self.ReadProcessMemory = fn(0)
+            self.GetExitCodeProcess = fn(0)
+            self.CloseHandle = lambda handle: closed.append(handle)
+            self.EnumProcessModules = fn(0)      # the module list cannot be read
+            self.GetModuleInformation = fn(0)
+
+    monkeypatch.setattr(ctypes, "WinDLL", Dll, raising=False)
+    with pytest.raises(RouteReadError):
+        ets2_route.ProcessMemory(42)
+    assert closed == [1234]
