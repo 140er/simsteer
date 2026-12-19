@@ -41,7 +41,7 @@ from simsteer.app.global_keys import (
 )
 from simsteer.app.hotkeys import hk_enabled as _hk_enabled
 from simsteer.app.manual import ManualInputs
-from simsteer.app.nav import ManeuverDir, NavManager
+from simsteer.app.nav import ManeuverDir, NavManager, RouteNavigator, lanes_beside
 from simsteer.app.probe import SteeringProbe
 from simsteer.app.settings import Settings
 from simsteer.calib.flow import CalibFlow, Obs, Step, steering_fit_for
@@ -221,6 +221,14 @@ def run(settings: Settings, game: GameProfile | str, *,
     tel = make_telemetry()
     manual = ManualInputs()
     nav = NavManager()
+    route_nav = RouteNavigator(limit_speed=settings.navigate_speed)
+    lanes_seen = (False, False)
+    route_source = None
+    # ETS2 only: the route layout is not tested on ATS.
+    if settings.navigate and game_id == "ets2" and isinstance(clock, LiveClock):
+        from simsteer.runtime.telemetry.ets2_route import Ets2Route
+        route_source = Ets2Route()
+        route_source.start()
     probe = SteeringProbe(enabled=not settings.no_probe)
     hud_renderer = HudRenderer()
 
@@ -458,6 +466,7 @@ def run(settings: Settings, game: GameProfile | str, *,
                 lane_change.expire(now_wall)
                 decoded = display_decoded
                 vx = None
+                nav_desire_idx = None
                 ai_steer = steer = ai_throttle = ai_brake = throttle_out = brake_out = 0.
                 fov_vision_s = 0.
                 camera_learning = False
@@ -509,6 +518,17 @@ def run(settings: Settings, game: GameProfile | str, *,
                         nav_desire_idx = nav.tick(v_ego=v_ego, dt=dt, now_t=now_perf)
                         if hasattr(tel, "nav_distance_m"):
                             nav.update_destination(tel.nav_distance_m(), tel.nav_time_s())
+                        if route_source is not None:
+                            route_nav.set_route(*route_source.route, route_source.status)
+                            driving = bool(pad and pad.engaged and flow.ai_steering_ready
+                                           and not manual.steer_override)
+                            route_idx = route_nav.tick(
+                                getattr(tel, "world_pose", lambda: None)(), v_ego, now_perf,
+                                lanes_seen if driving else (False, False),
+                                ctrl_cfg.lane_change_hold_s)
+                            # A maneuver queued by hand goes before the route.
+                            if nav_desire_idx is None:
+                                nav_desire_idx = route_idx
                         effective_idx = lane_change.model_desire(nav_desire_idx)
                         if effective_idx is not None:
                             desire_vec = np.zeros(DESIRE_LEN, dtype=np.float32)
@@ -520,6 +540,10 @@ def run(settings: Settings, game: GameProfile | str, *,
                         t_ctrl = time.perf_counter()
                         decoded = decode(vision_out, policy_out)
                         require_finite("decoded", **vars(decoded))
+                        if route_source is not None:
+                            # For navigation's next frame: lanes next to ours.
+                            lanes_seen = lanes_beside(decoded.lane_lines,
+                                                      decoded.lane_lines_prob)
                         if lane_change.observe(decoded.desire_state,
                                                ctrl_cfg.lane_change_desire_threshold):
                             set_banner("Lane change complete", COL_ACCENT_BLUE, 1.5)
@@ -581,7 +605,10 @@ def run(settings: Settings, game: GameProfile | str, *,
                             decoded, v_ego, actual_wheel_angle=wheel_angle,
                             lane_change_command_active=lane_change.active, dt=control_dt,
                             wheel_sign=flow.steering_sign,
-                            actual_yaw_rate=actual_yaw if tel.available else None)
+                            actual_yaw_rate=actual_yaw if tel.available else None,
+                            route_curvature=route_nav.steer_curvature,
+                            route_weight=(route_nav.steer_weight
+                                          if settings.navigate_turns else 0.0))
                         require_finite("lateral", output=ai_steer)
                         # A driver override steers the truck, not the command.
                         ai_steering = (bool(pad and pad.engaged) and flow.ai_steering_ready
@@ -617,6 +644,7 @@ def run(settings: Settings, game: GameProfile | str, *,
                                 calibrating=flow.probe_wanted)
                         long_ctrl.speed_scale = speed_scale.update(
                             flow, tel, vx, control_dt, healthy=not current_fault)
+                        long_ctrl.route_speed_cap = route_nav.speed_cap
                         ai_throttle, ai_brake = long_ctrl.compute(decoded, v_ego)
                         require_finite("longitudinal", throttle=ai_throttle, brake=ai_brake)
                         if not flow.ai_steering_ready:
@@ -923,6 +951,22 @@ def run(settings: Settings, game: GameProfile | str, *,
                         "frame_height": calib.image_h,
                         **flow.log_fields(),
                     }
+                    if route_source is not None:
+                        pos, man = route_nav.position, route_nav.maneuver
+                        row["nav"] = {
+                            "status": route_nav.source_status,
+                            "s": pos and round(pos.s, 1),
+                            "lateral": pos and round(pos.lateral, 2),
+                            "maneuver": man and man.label(),
+                            "distance": man and round(route_nav.distance_m, 1),
+                            "speed_cap": (round(route_nav.speed_cap, 2)
+                                          if math.isfinite(route_nav.speed_cap) else None),
+                            "desire": nav_desire_idx,
+                            "lane_changes": route_nav.lane_changes,
+                            "lanes": list(lanes_seen),
+                            "steer_weight": round(route_nav.steer_weight, 3),
+                            "steer_curvature": round(route_nav.steer_curvature, 5),
+                        }
                     if log_timing:
                         # The FOV step's extra vision runs are model time.
                         row.update(
@@ -983,7 +1027,7 @@ def run(settings: Settings, game: GameProfile | str, *,
                     decoded=decoded, actual_yaw=actual_yaw, wheel_angle=wheel_angle,
                     game_steer=game_steer, steer=steer, ai_steer=ai_steer,
                     ai_throttle=ai_throttle, ai_brake=ai_brake,
-                    throttle_out=throttle_out, brake_out=brake_out, nav=nav,
+                    throttle_out=throttle_out, brake_out=brake_out, nav=nav, route_nav=route_nav,
                     now=now)
                 if diagnostics.hud_text:
                     hud_state.dev_lines.append((diagnostics.hud_text, (200, 200, 255)))
@@ -1013,6 +1057,8 @@ def run(settings: Settings, game: GameProfile | str, *,
             calib.save(game=game_id)
             flow.save()
             tel.close()
+            if route_source is not None:
+                route_source.close()
             if log_f is not None:
                 log_f.close()
             if window_open:
@@ -1036,7 +1082,7 @@ def _build_hud_state(*, pad, view_mode, fps, v_real, v_ego, settings,
                      lat_ctrl, long_ctrl, live_params, live_calib, ctrl_cfg,
                      flow, decoded, actual_yaw, wheel_angle, game_steer,
                      steer, ai_steer, ai_throttle, ai_brake, throttle_out,
-                     brake_out, nav, now) -> HudState:
+                     brake_out, nav, route_nav, now) -> HudState:
     """Assemble both the clean user-mode HudState fields and the dev-mode
     text stack. Kept out of the hot loop body for readability."""
     if pad is None:
@@ -1079,7 +1125,9 @@ def _build_hud_state(*, pad, view_mode, fps, v_real, v_ego, settings,
         (f"corner v_safe="
          f"{'inf' if long_ctrl.last_v_safe_corner == float('inf') else f'{long_ctrl.last_v_safe_corner:.1f}'}"
          f"  ACC prob={long_ctrl.last_lead_prob:.2f}", (160, 200, 255)),
-        (nav.hud_line(), (180, 220, 180) if nav.queue_len > 0 else (140, 140, 140)),
+        (nav.hud_line(), (180, 220, 180) if nav.queue_len > 0 else (140, 140, 140))
+        if nav.queue_len > 0 or route_nav.guide is None else
+        (route_nav.hud_line(), (180, 220, 180) if route_nav.active else (140, 140, 140)),
         (f"plan k={lat_ctrl.last_curvature:+.5f}  yaw pred/act "
          f"{pred_yaw_safe(decoded, ctrl_cfg):+.3f}/"
          f"{actual_yaw if actual_yaw is not None else 0:+.3f}", (255, 255, 255)),
@@ -1123,6 +1171,7 @@ def _build_hud_state(*, pad, view_mode, fps, v_real, v_ego, settings,
         probe_active=(probe.last_gate == "active"),
         manual_override=(manual.steer_override or manual.long_override),
         lane_change=lc_chip,
+        nav=route_nav.hud_chip(),
         lead_following=(ctrl_cfg.lead_follow_enabled
                         and long_ctrl.last_lead_prob > ctrl_cfg.lead_min_prob),
         aeb=bool(long_ctrl.last_aeb),

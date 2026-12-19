@@ -75,14 +75,13 @@ class Calibration:
     height_m: float = 1.0
     pitch_deg: float = 0.0    # positive = camera looks DOWN
     yaw_deg: float = 0.0      # positive = camera looks LEFT
-    # Flip-on-output sign. The model's plan uses openpilot's left-positive
-    # convention; ETS2/AC/Forza all map "positive axis" to "stick right",
-    # so a model-frame left turn (positive curvature) must be flipped to
-    # send "stick left" to the pad. -1.0 is the correct default for every
-    # game we currently support — leaving it at +1 makes both the overlay
-    # (lanes draw mirrored) and the steering output flipped on fresh
-    # installs. Toggle via M hotkey or Camera-tab checkbox if your game
-    # uses the opposite convention.
+    # Flip-on-output sign. Curvature is left-positive; ETS2/AC/Forza all
+    # map "positive axis" to "stick right", so a left turn (positive
+    # curvature) must be flipped to send "stick left" to the pad. -1.0 is
+    # the correct default for every game we currently support. Toggle via
+    # the M hotkey or Camera-tab checkbox if your game uses the opposite
+    # convention. It does not touch the overlay: the model's lateral axis
+    # is right-positive like the camera frame, whatever the game.
     lateral_sign: float = -1.0
     # Principal-point location as a fraction of (image_w, image_h). Game
     # captures put the optical center dead-center (0.5, 0.5). The model's
@@ -182,14 +181,16 @@ class Calibration:
         `selfdrive/ui/onroad/augmented_road_view.py`):
 
             M = K · view_from_device · device_from_calib(rpy)
-            pt_FRD = (X,  Y · lateral_sign,  height_m − Z)
+            pt_FRD = (X,  Y,  height_m − Z)
             pixel_homog = M @ pt_FRD
             u, v = pixel_homog[:2] / pixel_homog[2]
 
         The point is first converted to the FRD device frame: the
         camera sits at the origin (so the road plane lives at
-        z_FRD = +height_m); `lateral_sign` flips the model's native
-        left-positive Y to FRD right-positive; the Z input is +up
+        z_FRD = +height_m); the model's Y is right-positive already, like
+        FRD (left lane lines come out negative), so it goes in as it is
+        and the steering sign `lateral_sign` stays out of the drawing.
+        Multiplying by it drew every bend mirrored. The Z input is +up
         relative to the road (Z=0 on flat road), so `height_m − Z`
         gives the FRD-down coordinate.
 
@@ -206,7 +207,7 @@ class Calibration:
         xyz = np.atleast_2d(xyz).astype(np.float64)
         pt_frd = np.column_stack([
             xyz[:, 0],
-            xyz[:, 1] * self.lateral_sign,
+            xyz[:, 1],
             self.height_m - xyz[:, 2],
         ])
 

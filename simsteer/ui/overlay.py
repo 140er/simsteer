@@ -554,7 +554,7 @@ def draw_developer_panel(img, decoded, calib, state, yuv_narrow=None, yuv_wide=N
         draw_text(img, f"Score {state.calibration.score:.2f}", x, y, (235, 235, 235), 10)
     draw_text(img, "H  Normal    I  Input    V  View    C  Save    0  Reset", x, keys_y,
               (200, 200, 200), 10, max_width=width)
-    draw_text(img, "[/]  FOV    ,/.  Pitch    ;/'  Height    M  Mirror", x, keys_y + 16,
+    draw_text(img, "[/]  FOV    ,/.  Pitch    ;/'  Height    M  Steer sign", x, keys_y + 16,
               (200, 200, 200), 10, max_width=width)
 
 

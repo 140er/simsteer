@@ -85,9 +85,10 @@ HOTKEYS: list[Hotkey] = [
            "View", "overlay"),
 
     # Calibration
-    Hotkey("mirror_sign", "M", "Mirror road overlay",
-           "Mirror the road projection. With wheel telemetry, steering "
-           "direction is measured automatically. Without it, also flip steering.",
+    Hotkey("mirror_sign", "M", "Flip steering sign",
+           "Flip the steering output sign. With wheel telemetry, steering "
+           "direction is measured automatically; without it, use this when "
+           "the truck steers the wrong way.",
            "Calibration", "overlay"),
     Hotkey("save_calib", "C", "Save calibration.json",
            "Persists the current camera pose + lateral_sign immediately.",

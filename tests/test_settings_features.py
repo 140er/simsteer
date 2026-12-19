@@ -17,6 +17,9 @@ NEW_DEFAULTS = {
     "overtake_coach": False,
     "moment_clip": False,
     "trip_report": False,
+    "navigate": True,
+    "navigate_speed": False,
+    "navigate_turns": False,
 }
 
 OLD_STYLE = {

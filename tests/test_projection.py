@@ -66,15 +66,27 @@ def test_pitch_and_yaw_match_matrix_reference():
     X, Y = 40.0, 1.85
     K = np.array([[calib.fx, 0, calib.cx], [0, calib.fy, calib.cy], [0, 0, 1.0]])
     R = rot_from_euler((0.0, math.radians(5.0), math.radians(3.0)))
-    h = K @ VIEW_FROM_DEVICE @ R @ np.array([X, Y * calib.lateral_sign, calib.height_m])
+    h = K @ VIEW_FROM_DEVICE @ R @ np.array([X, Y, calib.height_m])
     assert _project(calib, X, Y) == pytest.approx((h[0] / h[2], h[1] / h[2]), abs=TOL_PX)
 
 
-def test_lateral_sign_mirrors_u_only():
-    base = _calib(pitch_deg=2.0, lateral_sign=+1.0)
-    flip = _calib(pitch_deg=2.0, lateral_sign=-1.0)
-    u_a, v_a = _project(base, 30.0, 1.85)
-    assert _project(flip, 30.0, 1.85) == pytest.approx((2 * base.cx - u_a, v_a), abs=TOL_PX)
+def test_steering_sign_does_not_mirror_the_drawing():
+    # The model's lateral axis is right-positive: a right lane line (+Y)
+    # draws right of centre at the default steering sign and at the other.
+    for sign in (-1.0, +1.0):
+        calib = _calib(pitch_deg=2.0, lateral_sign=sign)
+        u, _ = _project(calib, 30.0, 1.85)
+        assert u > calib.cx
+    assert _project(_calib(lateral_sign=-1.0), 30.0, 1.85) == pytest.approx(
+        _project(_calib(lateral_sign=+1.0), 30.0, 1.85), abs=TOL_PX)
+
+
+def test_a_right_bend_draws_to_the_right_at_the_default_sign():
+    # The plan of a right bend: lateral offset growing positive ahead.
+    calib = Calibration(image_w=1280, image_h=720, fov_h_deg=70.0, height_m=1.5)
+    xs = np.array([10.0, 30.0, 60.0])
+    pts = calib.road_to_image(np.stack([xs, 0.002 * xs ** 2, np.zeros(3)], axis=1))
+    assert pts[0, 0] < pts[1, 0] < pts[2, 0] and pts[2, 0] > calib.cx
 
 
 def test_projection_agrees_with_model_warp():
